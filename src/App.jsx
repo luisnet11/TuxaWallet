@@ -17,6 +17,7 @@ import Activities from './pages/Activities/Activities.jsx';
 import ImportToken from './pages/ImportToken/ImportToken.jsx';
 import Settings from './pages/Settings/Settings.jsx';
 import Diagnostics from './pages/Diagnostics/Diagnostics.jsx';
+import TokenDetail from './pages/TokenDetail/TokenDetail.jsx';
 
 import ApprovalModal from './components/ApprovalModal.jsx';
 
@@ -57,6 +58,7 @@ function AppContent() {
         <Route path="/activities" element={<ProtectedRoute><Activities /></ProtectedRoute>} />
         <Route path="/import-token" element={<ProtectedRoute><ImportToken /></ProtectedRoute>} />
         <Route path="/settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
+        <Route path="/token-detail" element={<ProtectedRoute><TokenDetail /></ProtectedRoute>} />
 
         <Route 
           path="*" 
