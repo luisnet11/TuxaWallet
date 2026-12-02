@@ -12,6 +12,7 @@ import AddressModal from '../../components/AddressModal.jsx';
 import QrScannerModal from '../../components/QrScannerModal.jsx';
 import ConfirmTxModal from '../../components/ConfirmTxModal.jsx';
 import TxResultModal from '../../components/TxResultModal.jsx';
+import TokenIcon from '../../components/TokenIcon.jsx'; // <-- IMPORTADO
 
 export default function Send() {
   const navigate = useNavigate();
@@ -36,8 +37,8 @@ export default function Send() {
   const [txResult, setTxResult] = useState(null);
 
   const allTokens = [{ address: 'native', symbol: 'ETH', name: 'Ethereum', decimals: 18 }, ...trackedTokens];
-  const tokenKey = trackedTokens.map(t => t.address.toLowerCase()).join(',');
-
+  
+  // Usamos un solo useEffect para la carga inicial y las lecturas de URL
   useEffect(() => {
     const addressFromBook = searchParams.get('address');
     if (addressFromBook) setRecipient(addressFromBook);
@@ -47,14 +48,16 @@ export default function Send() {
       const foundToken = allTokens.find(t => t.address.toLowerCase() === tokenFromUrl.toLowerCase());
       if (foundToken) setSelectedToken(foundToken);
     }
-    
+
     const loadPrices = async () => {
       const tokenAddrs = ['native', ...trackedTokens.map(t => t.address)];
       const fetchedPrices = await fetchTokenPrices(tokenAddrs, 'usd');
       setPrices(fetchedPrices);
     };
     loadPrices();
-  }, [searchParams, tokenKey]);
+    // Solo dependemos de los parámetros de búsqueda para evitar reseteos
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]); 
 
   // ESTIMACIÓN DE GAS
   useEffect(() => {
@@ -72,13 +75,11 @@ export default function Send() {
     
     const timer = setTimeout(calcGas, 500);
     return () => clearTimeout(timer);
-  }, [amount, recipient, selectedToken, isFiatMode, prices]);
+  }, [amount, recipient, selectedToken, isFiatMode, prices, estimateGasFee]);
 
   const currentItem = selectedToken.address === 'native' ? entry?.native : entry?.tokens?.[selectedToken.address.toLowerCase()];
   const balanceFormatted = formatTokenAmount(currentItem?.value, selectedToken.decimals);
   const availableBalance = currentItem?.value ? Number(currentItem.value) / Math.pow(10, selectedToken.decimals) : 0;
-  
-  // CORRECCIÓN: Acceder a .price porque price.service ahora devuelve un objeto
   const currentPrice = prices[selectedToken.symbol]?.price || 0;
 
   const tokenAmount = !amount ? 0 : (isFiatMode ? (parseFloat(amount) / currentPrice) : parseFloat(amount));
@@ -127,6 +128,7 @@ export default function Send() {
     }
   };
 
+  // Navegaciones que preservan el destinatario
   const handleGoToBook = () => navigate(`/address-book?returnTo=send&token=${selectedToken.address}${recipient ? `&address=${recipient}` : ''}`);
   const handleGoToAssets = () => navigate(`/assets?returnTo=send${recipient ? `&address=${recipient}` : ''}`);
 
@@ -136,12 +138,13 @@ export default function Send() {
         <button onClick={() => navigate(-1)} className="p-2 bg-gray-900 rounded-lg hover:bg-gray-800 transition-colors">
           <ChevronLeft size={20} />
         </button>
+        
+        {/* ENCABEZADO CON LOGO DEL TOKEN */}
         <div className="flex items-center space-x-2 bg-gray-900 px-4 py-2 rounded-xl">
-          <div className="w-6 h-6 bg-purple-500/20 rounded-full flex items-center justify-center">
-            <span className="text-xs font-bold text-purple-400">{selectedToken.symbol[0]}</span>
-          </div>
+          <TokenIcon address={selectedToken.address} symbol={selectedToken.symbol} logoURI={selectedToken.logoURI} size={24} />
           <span className="font-bold text-sm">{selectedToken.name}</span>
         </div>
+        
         <div className="w-10"></div>
       </header>
 
@@ -170,7 +173,12 @@ export default function Send() {
         <div className="bg-gray-900 rounded-3xl border border-white/5 overflow-hidden">
           <button onClick={handleGoToAssets} className="w-full flex items-center justify-between p-4 border-b border-white/5 hover:bg-white/5 transition-colors">
             <div className="flex items-center space-x-3">
-              <div className="w-10 h-10 bg-gray-800 rounded-full flex items-center justify-center"><span className="font-bold text-purple-400">{selectedToken.symbol[0]}</span></div>
+              
+              {/* FORMULARIO CON LOGO DEL TOKEN */}
+              <div className="w-10 h-10 bg-gray-800 rounded-full flex items-center justify-center">
+                <TokenIcon address={selectedToken.address} symbol={selectedToken.symbol} logoURI={selectedToken.logoURI} size={40} />
+              </div>
+              
               <div className="text-left">
                 <p className="font-bold text-sm">{selectedToken.symbol}</p>
                 <p className="text-xs text-gray-400">Balance: {balanceFormatted}</p>
