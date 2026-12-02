@@ -10,7 +10,7 @@ import {
   deriveAccount,
 } from '../vault/walletVault.js';
 import { getTuxaPublicClient, createTuxaWalletClient, ERC20_ABI } from '../services/viemClient.js';
-import { DEFAULT_TOKENS } from '../config/tokens.config.js';
+import { DEFAULT_TOKENS, TOKEN_MAP } from '../config/tokens.config.js'; // <-- Importamos TOKEN_MAP
 import { isNativeToken } from '../utils/tokenHelpers.js';
 
 export const useWalletStore = create(
@@ -33,21 +33,48 @@ export const useWalletStore = create(
       setFiatCurrency: (currency) => set({ fiatCurrency: currency }),
       clearError: () => set({ error: null }),
 
+      // Sincroniza tokens importados que ahora son oficiales
+      syncOfficialTokens: () => {
+        const { trackedTokens } = get();
+        let changed = false;
+        
+        const updatedTokens = trackedTokens.map(t => {
+          const isNowOfficial = !!TOKEN_MAP[t.address.toLowerCase()];
+          if (isNowOfficial) {
+            if (!t.verified || t.logoURI) {
+              changed = true;
+              // Si es oficial, borramos el logo personalizado para usar el oficial
+              return { ...t, verified: true, logoURI: null };
+            }
+          }
+          return t;
+        });
+
+        if (changed) set({ trackedTokens: updatedTokens });
+      },
+
+      updateTokenLogo: (address, newLogoURI) => {
+        set((state) => ({
+          trackedTokens: state.trackedTokens.map(t => 
+            t.address.toLowerCase() === address.toLowerCase() 
+              ? { ...t, logoURI: newLogoURI.trim() || null } 
+              : t
+          )
+        }));
+      },
+
       toggleFavoriteToken: (address) => {
         const lower = address.toLowerCase();
         set((state) => {
           const isFav = state.favoriteTokens.includes(lower);
-          
-          // Lógica de límite
           if (!isFav && state.favoriteTokens.length >= 6) {
             return { error: 'Límite alcanzado: Solo puedes fijar un máximo de 6 tokens favoritos.' };
           }
-
           return {
             favoriteTokens: isFav 
               ? state.favoriteTokens.filter(a => a !== lower) 
               : [...state.favoriteTokens, lower],
-            error: null // Limpiar error si la operación es exitosa
+            error: null
           };
         });
       },
@@ -130,6 +157,9 @@ export const useWalletStore = create(
             activeAccount: updatedBlob.accounts[0], isLoading: false,
             trackedTokens: trackedTokens && trackedTokens.length > 0 ? trackedTokens : DEFAULT_TOKENS,
           });
+          
+          // Ejecutamos la sincronización después de cargar la billetera
+          get().syncOfficialTokens();
         } catch (err) {
           set({ isLoading: false, error: 'Contraseña incorrecta o datos corruptos.' });
           throw err;
@@ -196,10 +226,13 @@ export const useWalletStore = create(
           return; 
         }
         
+        // Verificamos si es oficial al momento de importar
+        const isOfficial = !!TOKEN_MAP[tokenData.address.toLowerCase()];
+        
         const newToken = { 
           ...tokenData, 
-          verified: false,
-          logoURI: tokenData.logoURI || null 
+          verified: isOfficial,
+          logoURI: isOfficial ? null : (tokenData.logoURI || null)
         };
         set({ trackedTokens: [...trackedTokens, newToken], error: null });
         return newToken;
