@@ -1,12 +1,13 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ChevronLeft, Search, SlidersHorizontal, Plus, Coins, UserPlus, MoreVertical } from 'lucide-react';
+import { ChevronLeft, Search, SlidersHorizontal, Plus, Coins, UserPlus, MoreVertical, ShieldCheck } from 'lucide-react';
 import { isAddress } from 'viem';
 import { useWalletStore } from '../../store/useWalletStore.js';
 import { useBalances } from '../../hooks/useBalances.js';
 import { useDelayedFlag } from '../../hooks/useDelayedFlag.js';
 import { fetchTokenPrices } from '../../services/price.service.js';
 import { formatTokenAmount, formatUsd, toUsdNumber } from '../../utils/formatBalance.js';
+import { TOKEN_MAP } from '../../config/tokens.config.js';
 import TokenIcon from '../../components/TokenIcon.jsx';
 import TokenFilterModal from '../../components/TokenFilterModal.jsx';
 import TokenActionModal from '../../components/TokenActionModal.jsx';
@@ -105,7 +106,7 @@ export default function Assets() {
       const addrParam = addressParam ? `&address=${addressParam}` : '';
       navigate(`/send?token=${token.address}${addrParam}`);
     } else {
-      alert(`Ver detalles de ${token.symbol} (Próximamente)`); 
+      navigate(`/token-detail?address=${token.address}`);
     }
   };
 
@@ -174,14 +175,13 @@ export default function Assets() {
               
               const value = item?.value ?? null;
               const status = item?.status;
+              const price = prices[token.symbol]?.price || 0; 
               const noContract = status === 'no-contract';
               const isFavorite = favoriteTokens.includes(token.address.toLowerCase());
+              const isOfficial = token.address === 'native' || !!TOKEN_MAP[token.address.toLowerCase()];
 
               const amountFormatted = formatTokenAmount(value, token.decimals);
-              
-              // CORRECCIÓN: Verificamos si el precio realmente existe
-              const priceData = prices[token.symbol];
-              const usd = (value === null || !priceData) ? null : toUsdNumber(value, token.decimals, priceData.price);
+              const usd = value === null || price === null ? null : toUsdNumber(value, token.decimals, price);
 
               return (
                 <div 
@@ -195,9 +195,10 @@ export default function Assets() {
                     <div className="flex items-center space-x-3">
                       <TokenIcon address={token.address} symbol={token.symbol} logoURI={token.logoURI} size={40} />
                       <div>
-                        <div className="flex items-center space-x-2">
+                        <div className="flex items-center space-x-1">
                           <p className="font-bold text-sm">{token.symbol}</p>
                           {isFavorite && <span className="text-[10px] text-yellow-400">★</span>}
+                          {isOfficial && <ShieldCheck size={12} className="text-blue-400" title="Token Oficial de la Red" />}
                         </div>
                         <p className={`text-xs ${noContract ? 'text-yellow-400' : 'text-gray-400'} font-mono`}>
                           {noContract ? 'No existe' : (token.address === 'native' ? 'Token Nativo' : `${token.address.slice(0, 6)}...${token.address.slice(-4)}`)}
@@ -243,4 +244,4 @@ export default function Assets() {
       />
     </div>
   );
-                                  }
+            }
