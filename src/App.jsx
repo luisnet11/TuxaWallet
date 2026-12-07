@@ -16,7 +16,6 @@ import Receive from './pages/Receive/Receive.jsx';
 import Activities from './pages/Activities/Activities.jsx';
 import ImportToken from './pages/ImportToken/ImportToken.jsx';
 import Settings from './pages/Settings/Settings.jsx';
-import Diagnostics from './pages/Diagnostics/Diagnostics.jsx';
 import TokenDetail from './pages/TokenDetail/TokenDetail.jsx';
 
 import ApprovalModal from './components/ApprovalModal.jsx';
@@ -47,8 +46,6 @@ function AppContent() {
           path="/unlock" 
           element={vaultBlob ? <UnlockWallet /> : <Navigate to="/welcome" replace />} 
         />
-
-        <Route path="/diagnostics" element={<Diagnostics />} />
 
         <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
         <Route path="/address-book" element={<ProtectedRoute><AddressBook /></ProtectedRoute>} />
