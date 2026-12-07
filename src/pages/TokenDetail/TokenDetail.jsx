@@ -15,7 +15,7 @@ import TokenIcon from '../../components/TokenIcon.jsx';
 import PriceChart from '../../components/PriceChart.jsx';
 import TransactionIcon from '../../components/TransactionIcon.jsx';
 
-const TIMEFRAMES = ['1D', '1W', '1M', '1Y', 'ALL'];
+const TIMEFRAMES = ['1D', '1W', '1M'];
 const TABS = ['Estadística', 'Detalles Token', 'Actividades'];
 
 export default function TokenDetail() {
