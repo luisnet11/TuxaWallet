@@ -11,7 +11,7 @@ export default function PriceChart({ data, isLoading, onRetry }) {
     const container = chartContainerRef.current;
     if (!container) return;
 
-    // LIMPIEZA CRÍTICA: Vaciar el contenedor antes de montar para evitar el error de pantalla negra
+    // Aseguramos que el contenedor esté limpio
     container.innerHTML = '';
 
     const chart = createChart(container, {
@@ -38,22 +38,30 @@ export default function PriceChart({ data, isLoading, onRetry }) {
       priceLineVisible: false,
     });
 
-    const handleResize = () => {
-      if (chartContainerRef.current) {
-        chart.applyOptions({ width: chartContainerRef.current.clientWidth });
+    // RESIZE OBSERVER: Detecta cuando el contenedor cambia de tamaño
+    const resizeObserver = new ResizeObserver((entries) => {
+      if (entries.length === 0 || !entries[0].contentRect) return;
+      const { width } = entries[0].contentRect;
+      if (chartRef.current && width > 0) {
+        chartRef.current.applyOptions({ width });
       }
-    };
-    window.addEventListener('resize', handleResize);
+    });
+    resizeObserver.observe(container);
 
     return () => {
-      window.removeEventListener('resize', handleResize);
-      if (chartRef.current) {
-        chartRef.current.remove();
+      resizeObserver.disconnect();
+      // Limpieza profunda con try/catch para evitar colapsos
+      try {
+        if (chartRef.current) {
+          chartRef.current.remove();
+        }
+      } catch (e) {
+        console.warn('Error al remover el gráfico:', e);
+      } finally {
         chartRef.current = null;
         seriesRef.current = null;
+        if (container) container.innerHTML = '';
       }
-      // Doble limpieza de seguridad
-      if (container) container.innerHTML = '';
     };
   }, []);
 
@@ -63,7 +71,7 @@ export default function PriceChart({ data, isLoading, onRetry }) {
         seriesRef.current.setData(data);
         if (chartRef.current) chartRef.current.timeScale().fitContent();
       } catch (e) {
-        console.error('Error al setear datos del gráfico:', e);
+        console.error('Error al setear datos:', e);
       }
     }
   }, [data]);
