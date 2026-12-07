@@ -1,47 +1,33 @@
 import { TOKEN_MAP } from '../config/tokens.config.js';
 
 const COINGECKO_API = 'https://api.coingecko.com/api/v3';
-const CACHE_TTL_MS = 60 * 1000; // 1 minuto de caché
+const CACHE_TTL_MS = 60 * 1000; // 1 minuto (estándar para cripto)
 const RETRY_DELAY_MS = 2000;
-const MAX_RETRIES = 3;
+const MAX_RETRIES = 2;
 
-// CACHÉ GLOBAL COMPARTIDA
-const cache = {
-  prices: {},
-  stats: {},
-  charts: {}
-};
+const cache = { prices: {}, stats: {}, charts: {} };
 
-// Función auxiliar para manejar el Rate Limit (Error 429)
 async function fetchWithRetry(url, retries = MAX_RETRIES) {
   for (let i = 0; i < retries; i++) {
     try {
       const res = await fetch(url);
       if (res.status === 429) {
-        console.warn(`[TuxaWallet] CoinGecko Rate Limit. Reintentando en ${RETRY_DELAY_MS / 1000}s... (Intento ${i + 1}/${retries})`);
+        console.warn('[TuxaWallet] CoinGecko Rate Limit. Reintentando...');
         await new Promise(resolve => setTimeout(resolve, RETRY_DELAY_MS));
         continue;
       }
-      if (!res.ok) throw new Error(`Error HTTP ${res.status}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return res;
     } catch (error) {
       if (i === retries - 1) throw error;
     }
   }
-  throw new Error('Se agotaron los reintentos');
+  throw new Error('Reintentos agotados');
 }
 
-/**
- * 1. PRECIOS BÁSICOS (Dashboard, Assets, Send)
- */
 export async function fetchTokenPrices(tokenIdentifiers, fiatCurrency = 'usd') {
   const targetFiat = fiatCurrency.toLowerCase();
-  
-  // Obtener IDs únicos de CoinGecko
-  const ids = tokenIdentifiers
-    .map(addr => TOKEN_MAP[addr.toLowerCase()]?.coingeckoId || TOKEN_MAP[addr]?.coingeckoId)
-    .filter(id => id);
-    
+  const ids = tokenIdentifiers.map(a => TOKEN_MAP[a.toLowerCase()]?.coingeckoId || TOKEN_MAP[a]?.coingeckoId).filter(id => id);
   const uniqueIds = [...new Set(ids)];
   if (uniqueIds.length === 0) return {};
 
@@ -60,7 +46,7 @@ export async function fetchTokenPrices(tokenIdentifiers, fiatCurrency = 'usd') {
     const formatted = {};
     tokenIdentifiers.forEach(addr => {
       const info = TOKEN_MAP[addr.toLowerCase()] || TOKEN_MAP[addr];
-      if (info && rawData[info.coingeckoId] && rawData[info.coingeckoId][targetFiat]) {
+      if (info && rawData[info.coingeckoId]?.[targetFiat]) {
         formatted[info.symbol] = {
           price: rawData[info.coingeckoId][targetFiat],
           change24h: rawData[info.coingeckoId][`${targetFiat}_24h_change`] || 0
@@ -71,18 +57,13 @@ export async function fetchTokenPrices(tokenIdentifiers, fiatCurrency = 'usd') {
     cache.prices[cacheKey] = { data: formatted, timestamp: now };
     return formatted;
   } catch (error) {
-    console.warn('[TuxaWallet] Error obteniendo precios:', error.message);
-    // Fallback: si hay caché vieja, devolverla
     return cache.prices[cacheKey]?.data || {};
   }
 }
 
-/**
- * 2. ESTADÍSTICAS (TokenDetail)
- */
 export async function fetchTokenStats(tokenSymbol) {
   const tokenInfo = Object.values(TOKEN_MAP).find(t => t.symbol === tokenSymbol);
-  if (!tokenInfo || !tokenInfo.coingeckoId) return null;
+  if (!tokenInfo?.coingeckoId) return null;
 
   const cacheKey = tokenInfo.coingeckoId;
   const now = Date.now();
@@ -95,7 +76,6 @@ export async function fetchTokenStats(tokenSymbol) {
     const res = await fetchWithRetry(`${COINGECKO_API}/coins/markets?vs_currency=usd&ids=${tokenInfo.coingeckoId}&order=market_cap_desc&sparkline=false&price_change_percentage=24h`);
     const data = await res.json();
     const stats = data[0];
-
     if (!stats) return null;
 
     const result = {
@@ -111,21 +91,16 @@ export async function fetchTokenStats(tokenSymbol) {
     cache.stats[cacheKey] = { data: result, timestamp: now };
     return result;
   } catch (error) {
-    console.warn(`[TuxaWallet] Error obteniendo stats (${tokenSymbol}):`, error.message);
     return cache.stats[cacheKey]?.data || null;
   }
 }
 
-/**
- * 3. GRÁFICO HISTÓRICO (TokenDetail)
- */
 export async function fetchTokenChart(tokenSymbol, timeframe = '1D') {
   const tokenInfo = Object.values(TOKEN_MAP).find(t => t.symbol === tokenSymbol);
-  if (!tokenInfo || !tokenInfo.coingeckoId) return null;
+  if (!tokenInfo?.coingeckoId) return null;
 
-  const daysMap = {
-    '1D': '1', '1W': '7', '1M': '30', '1Y': '365', 'ALL': 'max'
-  };
+  // Limitamos a 30 días máximo para no salir del plan gratuito
+  const daysMap = { '1D': '1', '1W': '7', '1M': '30' };
   const days = daysMap[timeframe] || '1';
   const cacheKey = `${tokenInfo.coingeckoId}_${days}`;
   const now = Date.now();
@@ -138,15 +113,16 @@ export async function fetchTokenChart(tokenSymbol, timeframe = '1D') {
     const res = await fetchWithRetry(`${COINGECKO_API}/coins/${tokenInfo.coingeckoId}/market_chart?vs_currency=usd&days=${days}`);
     const data = await res.json();
     
+    // lightweight-charts requiere timestamps en segundos y orden ascendente
     const result = data.prices.map(price => ({
       time: Math.floor(price[0] / 1000), 
       value: price[1]
-    }));
+    })).sort((a, b) => a.time - b.time);
 
     cache.charts[cacheKey] = { data: result, timestamp: now };
     return result;
   } catch (error) {
-    console.warn(`[TuxaWallet] Error obteniendo gráfico (${tokenSymbol}):`, error.message);
+    console.warn(`[TuxaWallet] Chart error (${tokenSymbol}):`, error.message);
     return cache.charts[cacheKey]?.data || [];
   }
-      }
+}
