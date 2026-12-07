@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, Component } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams, Navigate } from 'react-router-dom';
 import { 
   ChevronLeft, Copy, Check, Star, ArrowUpRight, ArrowDownLeft, 
   RefreshCw, ExternalLink, ShieldCheck, AlertCircle
@@ -15,7 +15,6 @@ import TokenIcon from '../../components/TokenIcon.jsx';
 import PriceChart from '../../components/PriceChart.jsx';
 import TransactionIcon from '../../components/TransactionIcon.jsx';
 
-// ERROR BOUNDARY GENERAL PARA LA PÁGINA
 class PageErrorBoundary extends Component {
   constructor(props) { super(props); this.state = { hasError: false }; }
   static getDerivedStateFromError() { return { hasError: true }; }
@@ -129,7 +128,10 @@ function TokenDetailContent() {
     setTimeout(() => setCopied(false), 2000);
   };
 
-  if (!address) return null;
+  // GUARDIA DE RUTA: Si no hay address, volvemos al dashboard
+  if (!address) {
+    return <Navigate to="/dashboard" replace />;
+  }
 
   return (
     <div className="max-w-md mx-auto min-h-screen bg-gray-950 text-white flex flex-col relative pb-24">
@@ -171,6 +173,7 @@ function TokenDetailContent() {
               key={`chart-${retryCount}`} 
               data={chartData} 
               isLoading={isLoadingChart} 
+              error={apiError} // <-- NUEVA PROP
               onRetry={handleRetryChart}
             />
           )}
@@ -312,11 +315,10 @@ function TokenDetailContent() {
   );
 }
 
-// EXPORTAMOS EL COMPONENTE ENVUELTO EN EL ERROR BOUNDARY
 export default function TokenDetail() {
   return (
     <PageErrorBoundary>
       <TokenDetailContent />
     </PageErrorBoundary>
   );
-}
+                              }
