@@ -1,8 +1,8 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, Component } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { 
   ChevronLeft, Copy, Check, Star, ArrowUpRight, ArrowDownLeft, 
-  RefreshCw, ExternalLink, ShieldCheck
+  RefreshCw, ExternalLink, ShieldCheck, AlertCircle
 } from 'lucide-react';
 import { useWalletStore } from '../../store/useWalletStore.js';
 import { useBalances } from '../../hooks/useBalances.js';
@@ -14,6 +14,23 @@ import { TUXACHAIN_EXPLORER_URL } from '../../services/tuxachain.config.js';
 import TokenIcon from '../../components/TokenIcon.jsx';
 import PriceChart from '../../components/PriceChart.jsx';
 import TransactionIcon from '../../components/TransactionIcon.jsx';
+
+// ERROR BOUNDARY PARA EL GRÁFICO
+class ChartErrorBoundary extends Component {
+  constructor(props) { super(props); this.state = { hasError: false }; }
+  static getDerivedStateFromError() { return { hasError: true }; }
+  componentDidCatch(error, info) { console.error('Error en el gráfico:', error, info); }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="w-full h-[200px] bg-gray-900 border border-white/5 rounded-xl flex items-center justify-center">
+          <p className="text-gray-500 text-sm">No se pudo cargar el gráfico en este momento.</p>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 const TIMEFRAMES = ['1D', '1W', '1M'];
 const TABS = ['Estadística', 'Detalles Token', 'Actividades'];
@@ -31,8 +48,9 @@ export default function TokenDetail() {
   
   const [stats, setStats] = useState(null);
   const [chartData, setChartData] = useState(null);
-  const [isLoadingStats, setIsLoadingStats] = useState(true);
-  const [isLoadingChart, setIsLoadingChart] = useState(true);
+  const [isLoadingStats, setIsLoadingStats] = useState(false);
+  const [isLoadingChart, setIsLoadingChart] = useState(false);
+  const [apiError, setApiError] = useState(false);
   const [copied, setCopied] = useState(false);
   
   const [activities, setActivities] = useState([]);
@@ -49,24 +67,41 @@ export default function TokenDetail() {
   const currentItem = address === 'native' ? entry?.native : entry?.tokens?.[address?.toLowerCase()];
   const balanceFormatted = formatTokenAmount(currentItem?.value, tokenInfo.decimals);
 
-  // Solo consultamos si el símbolo es válido
+  // Lazy Loading: Solo cargamos datos si estamos en la pestaña Estadística
   useEffect(() => {
-    if (!address || !tokenInfo.symbol) return;
-    setIsLoadingStats(true);
-    fetchTokenStats(tokenInfo.symbol).then(res => {
-      setStats(res);
-      setIsLoadingStats(false);
-    });
-  }, [tokenInfo.symbol, address]);
+    if (!address || !tokenInfo.symbol || activeTab !== 'Estadística') return;
+    
+    let cancelled = false;
+    
+    const loadData = async () => {
+      setIsLoadingStats(true);
+      setIsLoadingChart(true);
+      setApiError(false);
 
-  useEffect(() => {
-    if (!address || !tokenInfo.symbol) return;
-    setIsLoadingChart(true);
-    fetchTokenChart(tokenInfo.symbol, timeframe).then(res => {
-      setChartData(res || []);
-      setIsLoadingChart(false);
-    });
-  }, [tokenInfo.symbol, timeframe, address]);
+      try {
+        const [statsRes, chartRes] = await Promise.all([
+          fetchTokenStats(tokenInfo.symbol),
+          fetchTokenChart(tokenInfo.symbol, timeframe)
+        ]);
+        
+        if (!cancelled) {
+          setStats(statsRes);
+          setChartData(chartRes || []);
+          if (!statsRes && !chartRes?.length) setApiError(true);
+        }
+      } catch (e) {
+        if (!cancelled) setApiError(true);
+      } finally {
+        if (!cancelled) {
+          setIsLoadingStats(false);
+          setIsLoadingChart(false);
+        }
+      }
+    };
+
+    loadData();
+    return () => { cancelled = true; };
+  }, [tokenInfo.symbol, timeframe, address, activeTab]);
 
   useEffect(() => {
     if (activeTab === 'Actividades' && activities.length === 0 && activeAccount && address) {
@@ -101,7 +136,7 @@ export default function TokenDetail() {
         </button>
         <div className="flex items-center space-x-2">
           <TokenIcon address={tokenInfo.address} symbol={tokenInfo.symbol} logoURI={tokenInfo.logoURI} size={28} />
-          <h1 className="text-lg font-bold">{tokenInfo.symbol || 'Cargando...'}</h1>
+          <h1 className="text-lg font-bold">{tokenInfo.symbol || '...'}</h1>
           {isOfficial && <ShieldCheck size={16} className="text-blue-400" />}
         </div>
         <button 
@@ -117,8 +152,8 @@ export default function TokenDetail() {
         <div className="px-4 py-6">
           <div className="flex justify-between items-start mb-4">
             <div>
-              <p className="text-3xl font-bold">{isLoadingStats ? '...' : (stats ? formatUsd(stats.price) : '--')}</p>
-              <p className="text-sm text-gray-400">{tokenInfo.name || 'Cargando...'}</p>
+              <p className="text-3xl font-bold">{stats ? formatUsd(stats.price) : '--'}</p>
+              <p className="text-sm text-gray-400">{tokenInfo.name}</p>
             </div>
             {stats && (
               <div className={`px-3 py-1 rounded-full text-sm font-bold ${stats.change24h >= 0 ? 'bg-green-500/20 text-green-400' : 'bg-red-500/20 text-red-400'}`}>
@@ -127,19 +162,29 @@ export default function TokenDetail() {
             )}
           </div>
 
-          <PriceChart data={chartData} isLoading={isLoadingChart} />
+          {activeTab === 'Estadística' ? (
+            <ChartErrorBoundary>
+              <PriceChart data={chartData} isLoading={isLoadingChart} />
+            </ChartErrorBoundary>
+          ) : (
+            <div className="w-full h-[200px] bg-gray-900 border border-white/5 rounded-xl flex items-center justify-center">
+              <p className="text-gray-500 text-sm">Cambia a la pestaña Estadística para ver el gráfico.</p>
+            </div>
+          )}
 
-          <div className="flex justify-center space-x-2 mt-4">
-            {TIMEFRAMES.map(tf => (
-              <button
-                key={tf}
-                onClick={() => setTimeframe(tf)}
-                className={`px-3 py-1 rounded-full text-xs font-bold transition-colors ${timeframe === tf ? 'bg-purple-600 text-white' : 'bg-gray-900 text-gray-400 hover:bg-gray-800'}`}
-              >
-                {tf}
-              </button>
-            ))}
-          </div>
+          {activeTab === 'Estadística' && (
+            <div className="flex justify-center space-x-2 mt-4">
+              {TIMEFRAMES.map(tf => (
+                <button
+                  key={tf}
+                  onClick={() => setTimeframe(tf)}
+                  className={`px-3 py-1 rounded-full text-xs font-bold transition-colors ${timeframe === tf ? 'bg-purple-600 text-white' : 'bg-gray-900 text-gray-400 hover:bg-gray-800'}`}
+                >
+                  {tf}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="flex px-4 border-b border-white/10 mb-4">
@@ -158,7 +203,13 @@ export default function TokenDetail() {
           
           {activeTab === 'Estadística' && (
             <div className="space-y-4">
-              {isLoadingStats ? (
+              {apiError ? (
+                <div className="text-center py-8 bg-gray-900 rounded-xl border border-white/5">
+                  <AlertCircle size={32} className="text-yellow-500 mx-auto mb-2" />
+                  <p className="text-gray-400 text-sm font-bold">Límite de CoinGecko alcanzado</p>
+                  <p className="text-gray-500 text-xs px-4 mt-1">Por favor, espera 1 minuto y vuelve a intentarlo.</p>
+                </div>
+              ) : isLoadingStats ? (
                 <div className="h-32 bg-gray-900 animate-pulse rounded-xl"></div>
               ) : !stats ? (
                 <div className="text-center py-8 text-gray-500 text-sm">No hay datos de mercado externos para este token.</div>
@@ -269,4 +320,4 @@ export default function TokenDetail() {
 
     </div>
   );
-}
+        }
