@@ -1,7 +1,7 @@
 import { TOKEN_MAP } from '../config/tokens.config.js';
 
 const COINGECKO_API = 'https://api.coingecko.com/api/v3';
-const CACHE_TTL_MS = 60 * 1000; // 1 minuto (estándar para cripto)
+const CACHE_TTL_MS = 60 * 1000; // 1 minuto de caché
 const RETRY_DELAY_MS = 2000;
 const MAX_RETRIES = 2;
 
@@ -95,14 +95,12 @@ export async function fetchTokenStats(tokenSymbol) {
   }
 }
 
-export async function fetchTokenChart(tokenSymbol, timeframe = '1D') {
+// GRÁFICO SIEMPRE DE 1 DÍA
+export async function fetchTokenChart(tokenSymbol) {
   const tokenInfo = Object.values(TOKEN_MAP).find(t => t.symbol === tokenSymbol);
   if (!tokenInfo?.coingeckoId) return null;
 
-  // Limitamos a 30 días máximo para no salir del plan gratuito
-  const daysMap = { '1D': '1', '1W': '7', '1M': '30' };
-  const days = daysMap[timeframe] || '1';
-  const cacheKey = `${tokenInfo.coingeckoId}_${days}`;
+  const cacheKey = `${tokenInfo.coingeckoId}_1D`;
   const now = Date.now();
 
   if (cache.charts[cacheKey] && (now - cache.charts[cacheKey].timestamp < CACHE_TTL_MS)) {
@@ -110,10 +108,10 @@ export async function fetchTokenChart(tokenSymbol, timeframe = '1D') {
   }
 
   try {
-    const res = await fetchWithRetry(`${COINGECKO_API}/coins/${tokenInfo.coingeckoId}/market_chart?vs_currency=usd&days=${days}`);
+    // Forzamos days=1
+    const res = await fetchWithRetry(`${COINGECKO_API}/coins/${tokenInfo.coingeckoId}/market_chart?vs_currency=usd&days=1`);
     const data = await res.json();
     
-    // lightweight-charts requiere timestamps en segundos y orden ascendente
     const result = data.prices.map(price => ({
       time: Math.floor(price[0] / 1000), 
       value: price[1]
@@ -125,4 +123,4 @@ export async function fetchTokenChart(tokenSymbol, timeframe = '1D') {
     console.warn(`[TuxaWallet] Chart error (${tokenSymbol}):`, error.message);
     return cache.charts[cacheKey]?.data || [];
   }
-}
+                                                  }
