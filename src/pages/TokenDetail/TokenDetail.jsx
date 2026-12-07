@@ -5,7 +5,7 @@ import {
   RefreshCw, ExternalLink, ShieldCheck
 } from 'lucide-react';
 import { useWalletStore } from '../../store/useWalletStore.js';
-import { useBalances } from '../../hooks/useBalances.js'; // <-- IMPORTACIÓN AÑADIDA
+import { useBalances } from '../../hooks/useBalances.js';
 import { fetchTokenStats, fetchTokenChart } from '../../services/token.service.js';
 import { fetchTransactionHistory } from '../../services/history.service.js';
 import { formatTokenAmount, formatUsd } from '../../utils/formatBalance.js';
@@ -24,7 +24,7 @@ export default function TokenDetail() {
   const address = searchParams.get('address');
   
   const { activeAccount, trackedTokens, favoriteTokens, toggleFavoriteToken } = useWalletStore();
-  const { entry } = useBalances(); // <-- AQUÍ YA ESTÁ EN USO
+  const { entry } = useBalances();
 
   const [activeTab, setActiveTab] = useState('Estadística');
   const [timeframe, setTimeframe] = useState('1D');
@@ -40,7 +40,7 @@ export default function TokenDetail() {
 
   const tokenInfo = useMemo(() => {
     if (address === 'native') return { address: 'native', symbol: 'ETH', name: 'Ethereum', decimals: 18 };
-    return trackedTokens.find(t => t.address.toLowerCase() === address?.toLowerCase()) || { address, symbol: '...', name: '...' };
+    return trackedTokens.find(t => t.address.toLowerCase() === address?.toLowerCase()) || { address, symbol: '', name: '' };
   }, [address, trackedTokens]);
 
   const isOfficial = address === 'native' || !!TOKEN_MAP[address?.toLowerCase()];
@@ -49,8 +49,9 @@ export default function TokenDetail() {
   const currentItem = address === 'native' ? entry?.native : entry?.tokens?.[address?.toLowerCase()];
   const balanceFormatted = formatTokenAmount(currentItem?.value, tokenInfo.decimals);
 
+  // Solo consultamos si el símbolo es válido
   useEffect(() => {
-    if (!address) return;
+    if (!address || !tokenInfo.symbol) return;
     setIsLoadingStats(true);
     fetchTokenStats(tokenInfo.symbol).then(res => {
       setStats(res);
@@ -59,7 +60,7 @@ export default function TokenDetail() {
   }, [tokenInfo.symbol, address]);
 
   useEffect(() => {
-    if (!address) return;
+    if (!address || !tokenInfo.symbol) return;
     setIsLoadingChart(true);
     fetchTokenChart(tokenInfo.symbol, timeframe).then(res => {
       setChartData(res || []);
@@ -68,7 +69,7 @@ export default function TokenDetail() {
   }, [tokenInfo.symbol, timeframe, address]);
 
   useEffect(() => {
-    if (activeTab === 'Actividades' && activities.length === 0 && activeAccount) {
+    if (activeTab === 'Actividades' && activities.length === 0 && activeAccount && address) {
       setIsLoadingActivities(true);
       fetchTransactionHistory(activeAccount.address).then(res => {
         const filtered = res.data.filter(tx => 
@@ -100,7 +101,7 @@ export default function TokenDetail() {
         </button>
         <div className="flex items-center space-x-2">
           <TokenIcon address={tokenInfo.address} symbol={tokenInfo.symbol} logoURI={tokenInfo.logoURI} size={28} />
-          <h1 className="text-lg font-bold">{tokenInfo.symbol}</h1>
+          <h1 className="text-lg font-bold">{tokenInfo.symbol || 'Cargando...'}</h1>
           {isOfficial && <ShieldCheck size={16} className="text-blue-400" />}
         </div>
         <button 
@@ -117,7 +118,7 @@ export default function TokenDetail() {
           <div className="flex justify-between items-start mb-4">
             <div>
               <p className="text-3xl font-bold">{isLoadingStats ? '...' : (stats ? formatUsd(stats.price) : '--')}</p>
-              <p className="text-sm text-gray-400">{tokenInfo.name}</p>
+              <p className="text-sm text-gray-400">{tokenInfo.name || 'Cargando...'}</p>
             </div>
             {stats && (
               <div className={`px-3 py-1 rounded-full text-sm font-bold ${stats.change24h >= 0 ? 'bg-green-500/20 text-green-400' : 'bg-red-500/20 text-red-400'}`}>
@@ -252,24 +253,15 @@ export default function TokenDetail() {
       </main>
 
       <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-gray-950 border-t border-white/10 p-4 flex justify-around items-center z-50">
-        <button 
-          onClick={() => navigate(`/send?token=${address}`)}
-          className="flex flex-col items-center space-y-1 text-gray-400 hover:text-white transition-colors"
-        >
+        <button onClick={() => navigate(`/send?token=${address}`)} className="flex flex-col items-center space-y-1 text-gray-400 hover:text-white transition-colors">
           <div className="w-10 h-10 bg-purple-500/20 text-purple-400 rounded-full flex items-center justify-center"><ArrowUpRight size={20} /></div>
           <span className="text-[10px] font-medium">Enviar</span>
         </button>
-        <button 
-          onClick={() => navigate(`/receive?token=${address}`)}
-          className="flex flex-col items-center space-y-1 text-gray-400 hover:text-white transition-colors"
-        >
+        <button onClick={() => navigate(`/receive?token=${address}`)} className="flex flex-col items-center space-y-1 text-gray-400 hover:text-white transition-colors">
           <div className="w-10 h-10 bg-purple-500/20 text-purple-400 rounded-full flex items-center justify-center"><ArrowDownLeft size={20} /></div>
           <span className="text-[10px] font-medium">Recibir</span>
         </button>
-        <button 
-          onClick={() => alert('Swap próximamente')}
-          className="flex flex-col items-center space-y-1 text-gray-600 opacity-50 cursor-not-allowed"
-        >
+        <button onClick={() => alert('Swap próximamente')} className="flex flex-col items-center space-y-1 text-gray-600 opacity-50 cursor-not-allowed">
           <div className="w-10 h-10 bg-gray-800 rounded-full flex items-center justify-center"><RefreshCw size={20} /></div>
           <span className="text-[10px] font-medium">Swap</span>
         </button>
@@ -277,4 +269,4 @@ export default function TokenDetail() {
 
     </div>
   );
-      }
+}
