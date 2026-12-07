@@ -1,28 +1,22 @@
 import { useState, useEffect } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { useWalletStore } from '../../store/useWalletStore.js';
 
 const MAX_ATTEMPTS = 5;
-const LOCKOUT_TIME_MS = 60 * 1000; // 60 segundos
+const LOCKOUT_TIME_MS = 60 * 1000;
 
 export default function UnlockWallet() {
   const navigate = useNavigate();
-  const location = useLocation();
   const { unlockExistingWallet, resetWallet, isLoading, error, clearError } = useWalletStore();
 
   const [password, setPassword] = useState('');
   const [showResetModal, setShowResetModal] = useState(false);
   const [localError, setLocalError] = useState('');
   
-  // Estados de Rate Limiting
   const [failedAttempts, setFailedAttempts] = useState(0);
   const [lockoutUntil, setLockoutUntil] = useState(0);
   const [timeLeft, setTimeLeft] = useState(0);
 
-  // Ruta de retorno
-  const from = location.state?.from?.pathname || '/dashboard';
-
-  // Cargar bloqueo persistente al montar
   useEffect(() => {
     const storedLockout = localStorage.getItem('tuxa_lockout_until');
     const storedAttempts = localStorage.getItem('tuxa_failed_attempts');
@@ -35,7 +29,6 @@ export default function UnlockWallet() {
     }
   }, []);
 
-  // Temporizador para la cuenta regresiva
   useEffect(() => {
     if (lockoutUntil <= Date.now()) return;
 
@@ -63,10 +56,18 @@ export default function UnlockWallet() {
 
     try {
       await unlockExistingWallet(password);
-      // Éxito: Limpiar contadores
       localStorage.removeItem('tuxa_lockout_until');
       localStorage.removeItem('tuxa_failed_attempts');
-      navigate(from, { replace: true });
+      
+      // NUEVA LÓGICA DE REDIRECCIÓN
+      const postUnlockRedirect = sessionStorage.getItem('postUnlockRedirect');
+      if (postUnlockRedirect) {
+        sessionStorage.removeItem('postUnlockRedirect');
+        navigate(postUnlockRedirect, { replace: true });
+      } else {
+        navigate('/dashboard', { replace: true });
+      }
+
     } catch (err) {
       const newAttempts = failedAttempts + 1;
       setFailedAttempts(newAttempts);
@@ -87,6 +88,7 @@ export default function UnlockWallet() {
     setShowResetModal(false);
     localStorage.removeItem('tuxa_lockout_until');
     localStorage.removeItem('tuxa_failed_attempts');
+    sessionStorage.removeItem('postUnlockRedirect');
     navigate('/welcome');
   };
 
@@ -183,4 +185,4 @@ export default function UnlockWallet() {
       )}
     </div>
   );
-          }
+        }
