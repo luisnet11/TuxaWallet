@@ -1,7 +1,7 @@
 import { useNavigate } from 'react-router-dom';
 import { useWalletStore } from '../store/useWalletStore.js';
 import { useBalances } from '../hooks/useBalances.js';
-import { fetchTokenPrices } from '../services/price.service.js';
+import { fetchTokenPrices } from '../../services/token.service.js';
 import { formatTokenAmount, formatUsd, toUsdNumber } from '../utils/formatBalance.js';
 import TokenIcon from './TokenIcon.jsx';
 import { ChevronRight, ArrowUp, ArrowDown, Minus } from 'lucide-react';
