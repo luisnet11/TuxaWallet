@@ -5,7 +5,7 @@ import { isAddress } from 'viem';
 import { useWalletStore } from '../../store/useWalletStore.js';
 import { useAddressBookStore } from '../../store/useAddressBookStore.js';
 import { useBalances } from '../../hooks/useBalances.js';
-import { fetchTokenPrices } from '../../services/price.service.js';
+import { fetchTokenPrices } from '../../services/token.service.js';
 import { formatTokenAmount } from '../../utils/formatBalance.js';
 import AccountAvatar from '../../components/AccountAvatar.jsx';
 import AddressModal from '../../components/AddressModal.jsx';
