@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, Component } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { 
   ChevronLeft, Copy, Check, Star, ArrowUpRight, ArrowDownLeft, 
@@ -15,9 +15,31 @@ import TokenIcon from '../../components/TokenIcon.jsx';
 import PriceChart from '../../components/PriceChart.jsx';
 import TransactionIcon from '../../components/TransactionIcon.jsx';
 
+// ERROR BOUNDARY GENERAL PARA LA PÁGINA
+class PageErrorBoundary extends Component {
+  constructor(props) { super(props); this.state = { hasError: false }; }
+  static getDerivedStateFromError() { return { hasError: true }; }
+  componentDidCatch(error, info) { console.error('Error crítico en TokenDetail:', error, info); }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="max-w-md mx-auto min-h-screen bg-gray-950 text-white flex flex-col items-center justify-center p-6">
+          <AlertCircle size={48} className="text-red-500 mb-4" />
+          <h2 className="text-xl font-bold mb-2">Algo salió mal</h2>
+          <p className="text-gray-400 text-sm mb-6 text-center">Hubo un error al cargar los detalles de este token.</p>
+          <button onClick={() => window.location.reload()} className="bg-purple-600 text-white px-6 py-3 rounded-xl font-bold">
+            Recargar Página
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 const TABS = ['Estadística', 'Detalles Token', 'Actividades'];
 
-export default function TokenDetail() {
+function TokenDetailContent() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const address = searchParams.get('address');
@@ -64,7 +86,7 @@ export default function TokenDetail() {
         const statsRes = await fetchTokenStats(tokenInfo.symbol);
         if (!cancelled) setStats(statsRes);
 
-        const chartRes = await fetchTokenChart(tokenInfo.symbol); // Ya no enviamos timeframe
+        const chartRes = await fetchTokenChart(tokenInfo.symbol);
         if (!cancelled) setChartData(chartRes || []);
         
       } catch (e) {
@@ -113,7 +135,7 @@ export default function TokenDetail() {
     <div className="max-w-md mx-auto min-h-screen bg-gray-950 text-white flex flex-col relative pb-24">
       
       <header className="p-4 flex items-center justify-between bg-gray-950 z-10 sticky top-0 border-b border-white/5">
-        <button onClick={() => navigate(-1)} className="p-2 bg-gray-900 rounded-lg hover:bg-gray-800 transition-colors">
+        <button onClick={() => navigate('/dashboard')} className="p-2 bg-gray-900 rounded-lg hover:bg-gray-800 transition-colors">
           <ChevronLeft size={20} />
         </button>
         <div className="flex items-center space-x-2">
@@ -152,8 +174,6 @@ export default function TokenDetail() {
               onRetry={handleRetryChart}
             />
           )}
-          
-          {/* ELIMINADOS LOS BOTONES DE TIMEFRAMES (1D, 1W, 1M) */}
 
         </div>
 
@@ -290,4 +310,13 @@ export default function TokenDetail() {
 
     </div>
   );
-      }
+}
+
+// EXPORTAMOS EL COMPONENTE ENVUELTO EN EL ERROR BOUNDARY
+export default function TokenDetail() {
+  return (
+    <PageErrorBoundary>
+      <TokenDetailContent />
+    </PageErrorBoundary>
+  );
+}
