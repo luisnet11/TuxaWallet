@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, Component } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { 
   ChevronLeft, Copy, Check, Star, ArrowUpRight, ArrowDownLeft, 
@@ -15,24 +15,6 @@ import TokenIcon from '../../components/TokenIcon.jsx';
 import PriceChart from '../../components/PriceChart.jsx';
 import TransactionIcon from '../../components/TransactionIcon.jsx';
 
-// ERROR BOUNDARY PARA EL GRÁFICO
-class ChartErrorBoundary extends Component {
-  constructor(props) { super(props); this.state = { hasError: false }; }
-  static getDerivedStateFromError() { return { hasError: true }; }
-  componentDidCatch(error, info) { console.error('Error en el gráfico:', error, info); }
-  render() {
-    if (this.state.hasError) {
-      return (
-        <div className="w-full h-[200px] bg-gray-900 border border-white/5 rounded-xl flex items-center justify-center">
-          <p className="text-gray-500 text-sm">No se pudo cargar el gráfico en este momento.</p>
-        </div>
-      );
-    }
-    return this.props.children;
-  }
-}
-
-const TIMEFRAMES = ['1D', '1W', '1M'];
 const TABS = ['Estadística', 'Detalles Token', 'Actividades'];
 
 export default function TokenDetail() {
@@ -44,7 +26,6 @@ export default function TokenDetail() {
   const { entry } = useBalances();
 
   const [activeTab, setActiveTab] = useState('Estadística');
-  const [timeframe, setTimeframe] = useState('1D');
   
   const [stats, setStats] = useState(null);
   const [chartData, setChartData] = useState(null);
@@ -53,6 +34,8 @@ export default function TokenDetail() {
   const [apiError, setApiError] = useState(false);
   const [copied, setCopied] = useState(false);
   
+  const [retryCount, setRetryCount] = useState(0);
+
   const [activities, setActivities] = useState([]);
   const [isLoadingActivities, setIsLoadingActivities] = useState(false);
 
@@ -67,7 +50,6 @@ export default function TokenDetail() {
   const currentItem = address === 'native' ? entry?.native : entry?.tokens?.[address?.toLowerCase()];
   const balanceFormatted = formatTokenAmount(currentItem?.value, tokenInfo.decimals);
 
-  // Lazy Loading: Solo cargamos datos si estamos en la pestaña Estadística
   useEffect(() => {
     if (!address || !tokenInfo.symbol || activeTab !== 'Estadística') return;
     
@@ -79,16 +61,12 @@ export default function TokenDetail() {
       setApiError(false);
 
       try {
-        const [statsRes, chartRes] = await Promise.all([
-          fetchTokenStats(tokenInfo.symbol),
-          fetchTokenChart(tokenInfo.symbol, timeframe)
-        ]);
+        const statsRes = await fetchTokenStats(tokenInfo.symbol);
+        if (!cancelled) setStats(statsRes);
+
+        const chartRes = await fetchTokenChart(tokenInfo.symbol); // Ya no enviamos timeframe
+        if (!cancelled) setChartData(chartRes || []);
         
-        if (!cancelled) {
-          setStats(statsRes);
-          setChartData(chartRes || []);
-          if (!statsRes && !chartRes?.length) setApiError(true);
-        }
       } catch (e) {
         if (!cancelled) setApiError(true);
       } finally {
@@ -101,7 +79,11 @@ export default function TokenDetail() {
 
     loadData();
     return () => { cancelled = true; };
-  }, [tokenInfo.symbol, timeframe, address, activeTab]);
+  }, [tokenInfo.symbol, address, activeTab, retryCount]);
+
+  const handleRetryChart = () => {
+    setRetryCount(prev => prev + 1);
+  };
 
   useEffect(() => {
     if (activeTab === 'Actividades' && activities.length === 0 && activeAccount && address) {
@@ -162,29 +144,17 @@ export default function TokenDetail() {
             )}
           </div>
 
-          {activeTab === 'Estadística' ? (
-            <ChartErrorBoundary>
-              <PriceChart data={chartData} isLoading={isLoadingChart} />
-            </ChartErrorBoundary>
-          ) : (
-            <div className="w-full h-[200px] bg-gray-900 border border-white/5 rounded-xl flex items-center justify-center">
-              <p className="text-gray-500 text-sm">Cambia a la pestaña Estadística para ver el gráfico.</p>
-            </div>
-          )}
-
           {activeTab === 'Estadística' && (
-            <div className="flex justify-center space-x-2 mt-4">
-              {TIMEFRAMES.map(tf => (
-                <button
-                  key={tf}
-                  onClick={() => setTimeframe(tf)}
-                  className={`px-3 py-1 rounded-full text-xs font-bold transition-colors ${timeframe === tf ? 'bg-purple-600 text-white' : 'bg-gray-900 text-gray-400 hover:bg-gray-800'}`}
-                >
-                  {tf}
-                </button>
-              ))}
-            </div>
+            <PriceChart 
+              key={`chart-${retryCount}`} 
+              data={chartData} 
+              isLoading={isLoadingChart} 
+              onRetry={handleRetryChart}
+            />
           )}
+          
+          {/* ELIMINADOS LOS BOTONES DE TIMEFRAMES (1D, 1W, 1M) */}
+
         </div>
 
         <div className="flex px-4 border-b border-white/10 mb-4">
@@ -207,7 +177,7 @@ export default function TokenDetail() {
                 <div className="text-center py-8 bg-gray-900 rounded-xl border border-white/5">
                   <AlertCircle size={32} className="text-yellow-500 mx-auto mb-2" />
                   <p className="text-gray-400 text-sm font-bold">Límite de CoinGecko alcanzado</p>
-                  <p className="text-gray-500 text-xs px-4 mt-1">Por favor, espera 1 minuto y vuelve a intentarlo.</p>
+                  <p className="text-gray-500 text-xs px-4 mt-1">Espera un minuto y vuelve a intentarlo.</p>
                 </div>
               ) : isLoadingStats ? (
                 <div className="h-32 bg-gray-900 animate-pulse rounded-xl"></div>
@@ -320,4 +290,4 @@ export default function TokenDetail() {
 
     </div>
   );
-        }
+      }
