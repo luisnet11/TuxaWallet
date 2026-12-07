@@ -1,9 +1,10 @@
 import { useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { useWalletStore } from '../store/useWalletStore.js';
 
 export default function useAutoLock(timeoutMinutes = 5) {
   const navigate = useNavigate();
+  const location = useLocation(); // <-- NUEVO
   const isUnlocked = useWalletStore(state => state.isUnlocked);
   const lockWallet = useWalletStore(state => state.lockWallet);
   
@@ -15,6 +16,8 @@ export default function useAutoLock(timeoutMinutes = 5) {
     const timeoutMs = timeoutMinutes * 60 * 1000;
 
     const handleLock = () => {
+      // Guardamos la ruta actual antes de bloquear
+      sessionStorage.setItem('postUnlockRedirect', location.pathname + location.search);
       lockWallet();
       navigate('/unlock');
     };
@@ -43,5 +46,5 @@ export default function useAutoLock(timeoutMinutes = 5) {
       if (timerRef.current) clearTimeout(timerRef.current);
       events.forEach(event => window.removeEventListener(event, handleActivity));
     };
-  }, [isUnlocked, timeoutMinutes, lockWallet, navigate]);
+  }, [isUnlocked, timeoutMinutes, lockWallet, navigate, location]); // <-- location en dependencias
 }
