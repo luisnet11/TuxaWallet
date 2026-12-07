@@ -9,7 +9,6 @@ export default function PriceChart({ data, isLoading }) {
   useEffect(() => {
     if (!chartContainerRef.current) return;
 
-    // Crear el gráfico
     const chart = createChart(chartContainerRef.current, {
       width: chartContainerRef.current.clientWidth,
       height: 200,
@@ -21,30 +20,24 @@ export default function PriceChart({ data, isLoading }) {
         vertLines: { color: 'rgba(255, 255, 255, 0.05)' },
         horzLines: { color: 'rgba(255, 255, 255, 0.05)' },
       },
-      crosshair: {
-        mode: 0, // Normal
-      },
+      crosshair: { mode: 0 },
       timeScale: {
         borderColor: 'rgba(255, 255, 255, 0.1)',
         timeVisible: true,
         secondsVisible: false,
       },
-      rightPriceScale: {
-        borderColor: 'rgba(255, 255, 255, 0.1)',
-      },
+      rightPriceScale: { borderColor: 'rgba(255, 255, 255, 0.1)' },
     });
 
     chartRef.current = chart;
 
-    // v5 usa addSeries con el tipo LineSeries
     const series = chart.addSeries(LineSeries, {
-      color: '#9333EA', // Morado vibrante
+      color: '#9333EA',
       lineWidth: 2,
       priceLineVisible: false,
     });
     seriesRef.current = series;
 
-    // Ajustar tamaño al redimensionar
     const handleResize = () => {
       if (chartContainerRef.current) {
         chart.applyOptions({ width: chartContainerRef.current.clientWidth });
@@ -60,28 +53,26 @@ export default function PriceChart({ data, isLoading }) {
     };
   }, []);
 
-  // Actualizar datos cuando cambian
   useEffect(() => {
     if (seriesRef.current && data) {
-      seriesRef.current.setData(data);
+      try {
+        seriesRef.current.setData(data);
+      } catch (e) {
+        console.error('Error al pintar el gráfico:', e);
+      }
     }
   }, [data]);
 
-  if (isLoading) {
-    return <div className="w-full h-[200px] bg-gray-900 animate-pulse rounded-xl"></div>;
-  }
+  if (isLoading) return <div className="w-full h-[200px] bg-gray-900 animate-pulse rounded-xl"></div>;
 
   if (!data || data.length === 0) {
     return (
-      <div className="w-full h-[200px] bg-gray-900 border border-white/5 rounded-xl flex items-center justify-center">
+      <div className="w-full h-[200px] bg-gray-900 border border-white/5 rounded-xl flex flex-col items-center justify-center space-y-2">
         <p className="text-gray-500 text-sm">No hay datos históricos disponibles.</p>
+        <p className="text-xs text-gray-600">CoinGecko puede estar limitando las peticiones.</p>
       </div>
     );
   }
 
-  return (
-    <div className="w-full relative">
-      <div ref={chartContainerRef} className="w-full" />
-    </div>
-  );
-        }
+  return <div ref={chartContainerRef} className="w-full" />;
+}
