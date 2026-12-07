@@ -1,7 +1,7 @@
 import { useNavigate } from 'react-router-dom';
 import { useWalletStore } from '../store/useWalletStore.js';
 import { useBalances } from '../hooks/useBalances.js';
-import { fetchTokenPrices } from '../../services/token.service.js';
+import { fetchTokenPrices } from '../services/token.service.js'; // <-- RUTA CORREGIDA AQUÍ
 import { formatTokenAmount, formatUsd, toUsdNumber } from '../utils/formatBalance.js';
 import TokenIcon from './TokenIcon.jsx';
 import { ChevronRight, ArrowUp, ArrowDown, Minus } from 'lucide-react';
@@ -47,14 +47,14 @@ export default function FavoriteTokens() {
           const value = item?.value ?? null;
           
           const priceData = prices[token.symbol];
-          const isTracked = priceData !== undefined && priceData.price !== undefined;
+          const isTracked = priceData && typeof priceData.price === 'number' && priceData.price > 0;
           
           const fiatBalance = value !== null && isTracked ? toUsdNumber(value, token.decimals, priceData.price) : null;
           
           return (
             <div 
               key={token.address} 
-              onClick={() => navigate(`/assets`)}
+              onClick={() => navigate(`/token-detail?address=${token.address}`)}
               className={`flex items-center justify-between p-4 cursor-pointer hover:bg-white/5 transition-colors ${index !== displayTokens.length - 1 ? 'border-b border-white/5' : ''}`}
             >
               <div className="flex items-center space-x-3">
@@ -64,7 +64,7 @@ export default function FavoriteTokens() {
                   <div className="flex items-center space-x-1 text-xs">
                     <span className="text-gray-400">Precio:</span>
                     <span className="text-gray-300">
-                      {isTracked ? `$${priceData.price.toLocaleString()}` : 'No rastreado'}
+                      {isTracked ? `$${priceData.price.toLocaleString()}` : '--'}
                     </span>
                   </div>
                 </div>
@@ -77,7 +77,6 @@ export default function FavoriteTokens() {
                   {fiatBalance === null ? '--' : formatUsd(fiatBalance)}
                 </p>
                 
-                {/* ESTADO NEUTRAL PARA NO RASTREADOS */}
                 {isTracked ? (
                   <div className={`flex items-center justify-end space-x-1 text-[10px] font-bold ${priceData.change24h >= 0 ? 'text-green-400' : 'text-red-400'}`}>
                     {priceData.change24h >= 0 ? <ArrowUp size={10} /> : <ArrowDown size={10} />}
@@ -96,4 +95,4 @@ export default function FavoriteTokens() {
       </div>
     </div>
   );
-                }
+}
