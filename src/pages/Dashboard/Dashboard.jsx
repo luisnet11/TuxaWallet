@@ -9,7 +9,7 @@ import { useWalletStore } from '../../store/useWalletStore.js';
 import { useBalances } from '../../hooks/useBalances.js';
 import { useDelayedFlag } from '../../hooks/useDelayedFlag.js';
 import { fetchSponsoredGasStatus } from '../../services/gas.service.js';
-import { fetchTokenPrices } from '../../services/price.service.js';
+import { fetchTokenPrices } from '../../services/token.service.js';
 import { toUsdNumber, formatUsd } from '../../utils/formatBalance.js'; // <-- AÑADIDO formatUsd
 import AccountAvatar from '../../components/AccountAvatar.jsx';
 
