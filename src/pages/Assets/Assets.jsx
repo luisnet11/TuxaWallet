@@ -5,7 +5,7 @@ import { isAddress } from 'viem';
 import { useWalletStore } from '../../store/useWalletStore.js';
 import { useBalances } from '../../hooks/useBalances.js';
 import { useDelayedFlag } from '../../hooks/useDelayedFlag.js';
-import { fetchTokenPrices } from '../../services/price.service.js';
+import { fetchTokenPrices } from '../../services/token.service.js';
 import { formatTokenAmount, formatUsd, toUsdNumber } from '../../utils/formatBalance.js';
 import { TOKEN_MAP } from '../../config/tokens.config.js';
 import TokenIcon from '../../components/TokenIcon.jsx';
