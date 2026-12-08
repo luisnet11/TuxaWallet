@@ -10,7 +10,7 @@ import { useBalances } from '../../hooks/useBalances.js';
 import { useDelayedFlag } from '../../hooks/useDelayedFlag.js';
 import { fetchSponsoredGasStatus } from '../../services/gas.service.js';
 import { fetchTokenPrices } from '../../services/token.service.js';
-import { toUsdNumber, formatUsd } from '../../utils/formatBalance.js'; // <-- AÑADIDO formatUsd
+import { toUsdNumber, formatUsd } from '../../utils/formatBalance.js';
 import AccountAvatar from '../../components/AccountAvatar.jsx';
 
 import QuickActions from '../../components/QuickActions.jsx';
@@ -114,10 +114,10 @@ export default function Dashboard() {
     if (!gasStatus) return null;
     if (!gasStatus.success || gasStatus.data?.tier === 'Unlimited') {
       return (
-        <div className="relative bg-green-500/10 border border-green-500/20 rounded-xl p-3 flex flex-col items-center justify-center h-full w-28">
+        <div className="relative bg-black/20 border border-white/5 rounded-xl p-3 flex flex-col items-center justify-center h-full w-24">
           {!gasStatus.success && <div className="absolute top-2 right-2 text-yellow-500"><WifiOff size={12} /></div>}
-          <Zap size={24} className="text-green-400 mb-2" />
-          <span className="text-xs font-bold text-green-400 text-center">Gas Gratis</span>
+          <Zap size={20} className="text-green-400 mb-1" />
+          <span className="text-[10px] font-bold text-green-400 text-center">Gas Gratis</span>
           <div className="w-full bg-gray-700/50 h-1.5 rounded-full mt-2"><div className="bg-green-500 h-1.5 rounded-full" style={{ width: '100%' }}></div></div>
         </div>
       );
@@ -125,9 +125,9 @@ export default function Dashboard() {
     const remaining = gasStatus.data.remainingFreeTransactions || 0;
     const percent = Math.min((remaining / 50) * 100, 100);
     return (
-      <div className="bg-gray-900/50 border border-white/10 rounded-xl p-3 flex flex-col items-center justify-center h-full w-28">
-        <Zap size={24} className="text-yellow-400 mb-2" />
-        <span className="text-xs font-bold text-white text-center">{remaining} tx</span>
+      <div className="bg-black/20 border border-white/5 rounded-xl p-3 flex flex-col items-center justify-center h-full w-24">
+        <Zap size={20} className="text-yellow-400 mb-1" />
+        <span className="text-[10px] font-bold text-white text-center">{remaining} tx</span>
         <div className="w-full bg-gray-700/50 h-1.5 rounded-full mt-2"><div className="bg-yellow-400 h-1.5 rounded-full" style={{ width: `${percent}%` }}></div></div>
       </div>
     );
@@ -173,8 +173,9 @@ export default function Dashboard() {
 
       <main className="flex-1 px-4 overflow-y-auto">
         
+        {/* TARJETA MORADA CON BALANCE, GAS Y ACCIONES RÁPIDAS */}
         <div className="bg-gradient-to-br from-purple-800 to-indigo-900 rounded-3xl p-5 shadow-lg border border-purple-500/30">
-          <div className="flex justify-between items-stretch mb-2">
+          <div className="flex justify-between items-start mb-2">
             <div className="flex flex-col justify-center">
               <p className="text-purple-200 text-sm font-medium mb-1 flex items-center gap-2">
                 Saldo Total
@@ -182,18 +183,19 @@ export default function Dashboard() {
                 <button onClick={refetch} disabled={isRefreshing} className="text-purple-300 hover:text-white ml-1"><RefreshCw size={16} className={isRefreshing ? 'animate-spin' : ''} /></button>
               </p>
               <div className="flex items-end space-x-2">
-                {/* CORRECCIÓN: Usamos formatUsd en lugar de toFixed(2) */}
                 <h2 className="text-4xl font-bold tracking-tight">
                   {hideBalance ? '****' : `${isPartial ? '~' : ''}${formatUsd(totalUsd)}`}
                 </h2>
               </div>
             </div>
-            <div>{showSkeleton ? <div className="bg-gray-700/50 animate-pulse h-full w-28 rounded-xl"></div> : renderGasThermometer()}</div>
+            <div>{showSkeleton ? <div className="bg-black/20 animate-pulse h-full w-24 rounded-xl"></div> : renderGasThermometer()}</div>
           </div>
+          
+          {/* AQUÍ ESTÁN LOS BOTONES INTEGRADOS */}
+          <QuickActions />
         </div>
 
         <PendingTransactions />
-        <QuickActions />
         <FavoriteTokens />
 
       </main>
@@ -201,4 +203,4 @@ export default function Dashboard() {
       <BottomNav />
     </div>
   );
-                }
+        }
