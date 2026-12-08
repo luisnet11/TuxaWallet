@@ -50,22 +50,31 @@ export async function fetchBalances(address, tokens) {
         const res = await client.multicall({
           allowFailure: true,
           multicallAddress: MULTICALL3,
-          contracts: tokens.map((t) => ({ address: t.address, abi: ERC20_ABI, functionName: 'balanceOf', args: [owner] })),
+          contracts: tokens.map((t) => ({
+            address: t.address,
+            abi: ERC20_ABI,
+            functionName: 'balanceOf',
+            args: [owner],
+          })),
         });
         tokens.forEach((t, i) => {
           out[t.address.toLowerCase()] = res[i].status === 'success' ? ok(res[i].result) : fail(res[i].error);
         });
         return out;
-      } catch { /* cae al fallback */ }
+      } catch {
+        /* si el multicall completo falla, caemos a lecturas individuales */
+      }
     }
 
     const items = await mapLimit(tokens, FALLBACK_CONCURRENCY, (t) =>
       client.readContract({ address: t.address, abi: ERC20_ABI, functionName: 'balanceOf', args: [owner] }).then(ok, fail)
     );
-    tokens.forEach((t, i) => { out[t.address.toLowerCase()] = items[i]; });
+    tokens.forEach((t, i) => {
+      out[t.address.toLowerCase()] = items[i];
+    });
     return out;
   })();
 
   const [native, tokensRes] = await Promise.all([nativeP, tokensP]);
   return { native, tokens: tokensRes, fetchedAt: Date.now() };
-    }
+}
