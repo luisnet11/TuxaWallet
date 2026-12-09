@@ -5,26 +5,34 @@ export default function QuickActions() {
   const navigate = useNavigate();
 
   return (
-    <div className="grid grid-cols-2 gap-3 mt-6">
-      <button 
-        onClick={() => navigate('/send')} 
-        className="bg-white/10 hover:bg-white/20 border border-white/10 rounded-2xl p-3 flex flex-col items-center justify-center transition-colors"
-      >
-        <div className="w-10 h-10 bg-purple-500/40 text-white rounded-full flex items-center justify-center mb-2">
-          <ArrowUpRight size={20} />
-        </div>
-        <span className="text-sm font-medium text-white">Enviar</span>
-      </button>
+    <div className="flex items-center justify-center gap-8 mt-6">
       
+      {/* Acción Principal: Recibir (Destacada) */}
       <button 
         onClick={() => navigate('/receive')} 
-        className="bg-white/10 hover:bg-white/20 border border-white/10 rounded-2xl p-3 flex flex-col items-center justify-center transition-colors"
+        className="group flex flex-col items-center gap-2 focus:outline-none"
       >
-        <div className="w-10 h-10 bg-purple-500/40 text-white rounded-full flex items-center justify-center mb-2">
-          <ArrowDownLeft size={20} />
+        <div className="w-14 h-14 rounded-2xl bg-white text-[#1E1438] flex items-center justify-center shadow-lg shadow-black/25 transition-transform duration-150 group-active:scale-95">
+          <ArrowDownLeft size={24} strokeWidth={2.5} />
         </div>
-        <span className="text-sm font-medium text-white">Recibir</span>
+        <span className="text-xs font-semibold text-white/95 tracking-wide">
+          Recibir
+        </span>
       </button>
+
+      {/* Acción Secundaria: Enviar (Estilo tecla con borde sutil) */}
+      <button 
+        onClick={() => navigate('/send')} 
+        className="group flex flex-col items-center gap-2 focus:outline-none"
+      >
+        <div className="w-14 h-14 rounded-2xl bg-[#130D24]/60 backdrop-blur-md border border-white/15 text-white flex items-center justify-center shadow-inner transition-all duration-150 group-hover:border-white/30 group-active:scale-95">
+          <ArrowUpRight size={24} strokeWidth={2.5} />
+        </div>
+        <span className="text-xs font-medium text-white/80 tracking-wide">
+          Enviar
+        </span>
+      </button>
+
     </div>
   );
 }
