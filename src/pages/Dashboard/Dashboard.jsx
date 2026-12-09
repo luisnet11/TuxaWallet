@@ -110,25 +110,25 @@ export default function Dashboard() {
     }
   };
 
-  const renderGasThermometer = () => {
+  // NUEVO DISEÑO: Píldora horizontal en lugar de bloque cuadrado
+  const renderGasPill = () => {
     if (!gasStatus) return null;
+    
     if (!gasStatus.success || gasStatus.data?.tier === 'Unlimited') {
       return (
-        <div className="relative bg-black/20 border border-white/5 rounded-xl p-3 flex flex-col items-center justify-center h-full w-24">
-          {!gasStatus.success && <div className="absolute top-2 right-2 text-yellow-500"><WifiOff size={12} /></div>}
-          <Zap size={20} className="text-green-400 mb-1" />
-          <span className="text-[10px] font-bold text-green-400 text-center">Gas Gratis</span>
-          <div className="w-full bg-gray-700/50 h-1.5 rounded-full mt-2"><div className="bg-green-500 h-1.5 rounded-full" style={{ width: '100%' }}></div></div>
+        <div className="flex items-center space-x-1.5 bg-black/20 border border-white/10 rounded-full px-3 py-1.5">
+          {!gasStatus.success && <WifiOff size={12} className="text-yellow-500" />}
+          <Zap size={14} className="text-green-400" />
+          <span className="text-[11px] font-bold text-green-400">Gas Gratis</span>
         </div>
       );
     }
+    
     const remaining = gasStatus.data.remainingFreeTransactions || 0;
-    const percent = Math.min((remaining / 50) * 100, 100);
     return (
-      <div className="bg-black/20 border border-white/5 rounded-xl p-3 flex flex-col items-center justify-center h-full w-24">
-        <Zap size={20} className="text-yellow-400 mb-1" />
-        <span className="text-[10px] font-bold text-white text-center">{remaining} tx</span>
-        <div className="w-full bg-gray-700/50 h-1.5 rounded-full mt-2"><div className="bg-yellow-400 h-1.5 rounded-full" style={{ width: `${percent}%` }}></div></div>
+      <div className="flex items-center space-x-1.5 bg-black/20 border border-white/10 rounded-full px-3 py-1.5">
+        <Zap size={14} className="text-yellow-400" />
+        <span className="text-[11px] font-bold text-white">{remaining} tx</span>
       </div>
     );
   };
@@ -175,12 +175,17 @@ export default function Dashboard() {
         
         {/* TARJETA MORADA CON BALANCE, GAS Y ACCIONES RÁPIDAS */}
         <div className="bg-gradient-to-br from-purple-800 to-indigo-900 rounded-3xl p-5 shadow-lg border border-purple-500/30">
+          
           <div className="flex justify-between items-start mb-2">
             <div className="flex flex-col justify-center">
               <p className="text-purple-200 text-sm font-medium mb-1 flex items-center gap-2">
                 Saldo Total
-                <button onClick={() => setHideBalance(!hideBalance)} className="text-purple-300 hover:text-white">{hideBalance ? <EyeOff size={16} /> : <Eye size={16} />}</button>
-                <button onClick={refetch} disabled={isRefreshing} className="text-purple-300 hover:text-white ml-1"><RefreshCw size={16} className={isRefreshing ? 'animate-spin' : ''} /></button>
+                <button onClick={() => setHideBalance(!hideBalance)} className="text-purple-300 hover:text-white">
+                  {hideBalance ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+                <button onClick={refetch} disabled={isRefreshing} className="text-purple-300 hover:text-white ml-1">
+                  <RefreshCw size={16} className={isRefreshing ? 'animate-spin' : ''} />
+                </button>
               </p>
               <div className="flex items-end space-x-2">
                 <h2 className="text-4xl font-bold tracking-tight">
@@ -188,10 +193,18 @@ export default function Dashboard() {
                 </h2>
               </div>
             </div>
-            <div>{showSkeleton ? <div className="bg-black/20 animate-pulse h-full w-24 rounded-xl"></div> : renderGasThermometer()}</div>
+            
+            {/* Píldora de Gas */}
+            <div>
+              {showSkeleton ? (
+                <div className="bg-black/20 animate-pulse h-8 w-24 rounded-full"></div>
+              ) : (
+                renderGasPill()
+              )}
+            </div>
           </div>
           
-          {/* AQUÍ ESTÁN LOS BOTONES INTEGRADOS */}
+          {/* AQUÍ ESTÁN LOS BOTONES COMPACTOS */}
           <QuickActions />
         </div>
 
@@ -203,4 +216,4 @@ export default function Dashboard() {
       <BottomNav />
     </div>
   );
-        }
+}
