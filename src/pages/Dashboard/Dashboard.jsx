@@ -110,25 +110,26 @@ export default function Dashboard() {
     }
   };
 
-  // NUEVO DISEÑO: Píldora horizontal en lugar de bloque cuadrado
-  const renderGasPill = () => {
+  // TERMÓMETRO DE GAS RESTAURADO
+  const renderGasThermometer = () => {
     if (!gasStatus) return null;
-    
     if (!gasStatus.success || gasStatus.data?.tier === 'Unlimited') {
       return (
-        <div className="flex items-center space-x-1.5 bg-black/20 border border-white/10 rounded-full px-3 py-1.5">
-          {!gasStatus.success && <WifiOff size={12} className="text-yellow-500" />}
-          <Zap size={14} className="text-green-400" />
-          <span className="text-[11px] font-bold text-green-400">Gas Gratis</span>
+        <div className="relative bg-black/20 border border-white/10 rounded-xl p-3 flex flex-col items-center justify-center h-full w-24">
+          {!gasStatus.success && <div className="absolute top-2 right-2 text-yellow-500"><WifiOff size={12} /></div>}
+          <Zap size={20} className="text-green-400 mb-1" />
+          <span className="text-[10px] font-bold text-green-400 text-center">Gas Gratis</span>
+          <div className="w-full bg-gray-700/50 h-1.5 rounded-full mt-2"><div className="bg-green-500 h-1.5 rounded-full" style={{ width: '100%' }}></div></div>
         </div>
       );
     }
-    
     const remaining = gasStatus.data.remainingFreeTransactions || 0;
+    const percent = Math.min((remaining / 50) * 100, 100);
     return (
-      <div className="flex items-center space-x-1.5 bg-black/20 border border-white/10 rounded-full px-3 py-1.5">
-        <Zap size={14} className="text-yellow-400" />
-        <span className="text-[11px] font-bold text-white">{remaining} tx</span>
+      <div className="bg-black/20 border border-white/10 rounded-xl p-3 flex flex-col items-center justify-center h-full w-24">
+        <Zap size={20} className="text-yellow-400 mb-1" />
+        <span className="text-[10px] font-bold text-white text-center">{remaining} tx</span>
+        <div className="w-full bg-gray-700/50 h-1.5 rounded-full mt-2"><div className="bg-yellow-400 h-1.5 rounded-full" style={{ width: `${percent}%` }}></div></div>
       </div>
     );
   };
@@ -173,7 +174,6 @@ export default function Dashboard() {
 
       <main className="flex-1 px-4 overflow-y-auto">
         
-        {/* TARJETA MORADA CON BALANCE, GAS Y ACCIONES RÁPIDAS */}
         <div className="bg-gradient-to-br from-purple-800 to-indigo-900 rounded-3xl p-5 shadow-lg border border-purple-500/30">
           
           <div className="flex justify-between items-start mb-2">
@@ -194,17 +194,15 @@ export default function Dashboard() {
               </div>
             </div>
             
-            {/* Píldora de Gas */}
             <div>
               {showSkeleton ? (
-                <div className="bg-black/20 animate-pulse h-8 w-24 rounded-full"></div>
+                <div className="bg-black/20 animate-pulse h-full w-24 rounded-xl"></div>
               ) : (
-                renderGasPill()
+                renderGasThermometer()
               )}
             </div>
           </div>
           
-          {/* AQUÍ ESTÁN LOS BOTONES COMPACTOS */}
           <QuickActions />
         </div>
 
@@ -216,4 +214,4 @@ export default function Dashboard() {
       <BottomNav />
     </div>
   );
-}
+                                    }
