@@ -60,7 +60,40 @@ export const useAddressBookStore = create(
             c.id === id ? { ...c, isFavorite: !c.isFavorite } : c
           )
         });
-      }
+      },
+
+      // ← NUEVO: Restaura contactos desde un respaldo con merge por dirección.
+      // - Atómico: un único set() al final (no deja estado a medias).
+      // - Dedupe por dirección (case-insensitive): no duplica si ya existe.
+      // - Conserva contactos locales previos (no sobrescribe).
+      // - Ignora entradas inválidas sin romper el flujo (defensivo).
+      restoreContacts: (incomingContacts) => {
+        if (!Array.isArray(incomingContacts) || incomingContacts.length === 0) {
+          return;
+        }
+        const { contacts } = get();
+        const merged = [...contacts];
+        incomingContacts.forEach((c) => {
+          // Ignorar entradas inválidas (no lanzar, no abortar el restore)
+          if (!c || typeof c !== 'object' || !isAddress(c.address)) return;
+          const normalized = getAddress(c.address);
+          const exists = merged.some(
+            (m) => m.address.toLowerCase() === normalized.toLowerCase()
+          );
+          if (!exists) {
+            merged.push({
+              id: (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+                ? crypto.randomUUID()
+                : `contact-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+              label: ((c.label || 'Sin nombre') + '').trim() || 'Sin nombre',
+              address: normalized,
+              note: ((c.note || '') + '').trim(),
+              isFavorite: !!c.isFavorite,
+            });
+          }
+        });
+        set({ contacts: merged }); // ← único set → atómico
+      },
     }),
     {
       name: 'tuxawallet-addressbook',
