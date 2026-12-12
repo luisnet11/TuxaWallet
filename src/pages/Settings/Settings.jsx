@@ -2,9 +2,11 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { 
   ChevronLeft, Edit2, Check, Eye, EyeOff, 
-  Key, Globe, User, AlertTriangle, X 
+  Key, Globe, User, AlertTriangle, X, Download 
 } from 'lucide-react';
 import { useWalletStore } from '../../store/useWalletStore.js';
+import { useAddressBookStore } from '../../store/useAddressBookStore.js';
+import { createBackupFile } from '../../services/backup.service.js';
 import AccountAvatar from '../../components/AccountAvatar.jsx';
 
 export default function Settings() {
@@ -13,15 +15,12 @@ export default function Settings() {
     vaultBlob, activeAccount, setActiveAccount, updateAccountName, 
     fiatCurrency, setFiatCurrency, getMnemonicForBackup 
   } = useWalletStore();
+  const { contacts } = useAddressBookStore();
 
-  // Estados para editar nombre
   const [editingIndex, setEditingIndex] = useState(null);
   const [editName, setEditName] = useState('');
-
-  // Estados para Fiat
   const [fiat, setFiat] = useState(fiatCurrency);
 
-  // Estados para Semilla (Backup)
   const [showSeedModal, setShowSeedModal] = useState(false);
   const [password, setPassword] = useState('');
   const [seedError, setSeedError] = useState('');
@@ -62,6 +61,42 @@ export default function Settings() {
     setSeedError('');
   };
 
+  // NUEVA LÓGICA DE EXPORTACIÓN
+  const handleExportBackup = async () => {
+    const pwd = prompt('Crea una contraseña segura para cifrar el archivo de respaldo:');
+    if (!pwd) return;
+    
+    try {
+      const walletState = useWalletStore.getState();
+      const bookState = useAddressBookStore.getState();
+      
+      const dataToBackup = {
+        vaultBlob: walletState.vaultBlob,
+        trackedTokens: walletState.trackedTokens,
+        favoriteTokens: walletState.favoriteTokens,
+        hiddenTokens: walletState.hiddenTokens,
+        fiatCurrency: walletState.fiatCurrency,
+        addressBook: bookState.contacts
+      };
+
+      const encryptedFile = await createBackupFile(dataToBackup, pwd);
+      
+      const blob = new Blob([JSON.stringify(encryptedFile, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `tuxawallet-backup-${new Date().toISOString().split('T')[0]}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      
+      alert('¡Respaldo generado y descargado con éxito!');
+    } catch (err) {
+      alert('Error al generar el respaldo: ' + err.message);
+    }
+  };
+
   const FIAT_OPTIONS = [
     { id: 'usd', label: 'USD - Dólar Estadounidense' },
     { id: 'eur', label: 'EUR - Euro' },
@@ -71,7 +106,6 @@ export default function Settings() {
   return (
     <div className="max-w-md mx-auto min-h-screen bg-gray-950 text-white flex flex-col relative pb-10">
       
-      {/* HEADER */}
       <header className="p-4 flex items-center space-x-3 bg-gray-950 z-10 sticky top-0 border-b border-white/5">
         <button onClick={() => navigate('/dashboard')} className="p-2 bg-gray-900 rounded-lg hover:bg-gray-800 transition-colors">
           <ChevronLeft size={20} />
@@ -81,7 +115,7 @@ export default function Settings() {
 
       <main className="flex-1 px-4 py-6 overflow-y-auto">
         
-        {/* SECCIÓN 1: GENERAL (MONEDA FIAT) */}
+        {/* SECCIÓN 1: GENERAL */}
         <section className="mb-8">
           <div className="flex items-center space-x-2 mb-4">
             <Globe size={18} className="text-purple-400" />
@@ -172,9 +206,28 @@ export default function Settings() {
           </div>
         </section>
 
+        {/* SECCIÓN 4: RESPALDO DE BILLETERA */}
+        <section className="mb-8">
+          <div className="flex items-center space-x-2 mb-4">
+            <Download size={18} className="text-blue-400" />
+            <h2 className="text-sm font-bold text-gray-300 uppercase tracking-wider">Respaldo de Billetera</h2>
+          </div>
+          <div className="bg-gray-900 border border-white/5 rounded-2xl p-4">
+            <p className="text-xs text-gray-400 mb-3">
+              Descarga un archivo cifrado con tu frase semilla, contactos y tokens. Podrás usarlo para restaurar tu billetera en otro dispositivo.
+            </p>
+            <button 
+              onClick={handleExportBackup}
+              className="w-full bg-blue-600/20 hover:bg-blue-600/30 text-blue-400 font-bold py-3 rounded-xl transition-colors flex items-center justify-center space-x-2"
+            >
+              <Download size={18} />
+              <span>Exportar Respaldo Cifrado</span>
+            </button>
+          </div>
+        </section>
+
       </main>
 
-      {/* MODAL DE LA SEMILLA */}
       {showSeedModal && (
         <div className="fixed inset-0 bg-black/90 flex items-center justify-center p-4 z-50">
           <div className="bg-gray-900 border border-white/10 rounded-2xl w-full max-w-sm p-6 shadow-2xl">
@@ -234,4 +287,4 @@ export default function Settings() {
       )}
     </div>
   );
-            }
+      }
