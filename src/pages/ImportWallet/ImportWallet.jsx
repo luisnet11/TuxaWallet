@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom'; // <-- Añadido useSearchParams
+import { useState, useEffect, useRef } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ChevronLeft, Clipboard, AlertCircle, UploadCloud } from 'lucide-react';
 import { isAddress } from 'viem';
 import { useWalletStore } from '../../store/useWalletStore.js';
@@ -10,13 +10,17 @@ import PasswordInput from '../../components/PasswordInput.jsx';
 
 export default function ImportWallet() {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams(); // <-- Leemos la URL
+  const [searchParams] = useSearchParams();
   
   const { importExistingWallet, restoreBackup, isLoading, error, clearError, vaultBlob } = useWalletStore();
   const { restoreContacts } = useAddressBookStore();
 
-  // Inicializamos la pestaña según la URL, por defecto 'mnemonic'
-  const [activeTab, setActiveTab] = useState(searchParams.get('tab') || 'mnemonic');
+  // ← NUEVO: Detectar si venimos desde el modal con una pestaña preseleccionada.
+  // Si el usuario eligió "Archivo de Respaldo" en Welcome, la URL trae ?tab=backup
+  // y NO tiene sentido mostrarle un selector con la pestaña "Frase Semilla" otra vez.
+  const tabFromUrl = searchParams.get('tab'); // 'backup' | 'mnemonic' | null
+  const showTabs = !tabFromUrl;                // solo mostramos tabs si NO viene del modal
+  const [activeTab, setActiveTab] = useState(tabFromUrl || 'mnemonic');
 
   // Estados Mnemonic
   const [mnemonic, setMnemonic] = useState('');
@@ -30,12 +34,20 @@ export default function ImportWallet() {
   const [backupError, setBackupError] = useState('');
   const [isRestoring, setIsRestoring] = useState(false);
 
+  // ← FIX CRÍTICO: Guard de entrada con useRef.
+  // BUG ANTERIOR: useEffect con [vaultBlob] reaccionaba al cambio de vaultBlob
+  // DURANTE el flujo de restore. Al hacer restoreBackup(...), vaultBlob pasaba
+  // de null → objeto, el effect disparaba y mostraba "Ya tienes una billetera",
+  // interrumpiendo la restauración (reproducido en incógnito por el Director).
+  // SOLUCIÓN: congelar el valor inicial al montar con useRef y evaluar UNA vez.
+  const hadVaultOnMount = useRef(!!vaultBlob);
   useEffect(() => {
-    if (vaultBlob) {
+    if (hadVaultOnMount.current) {
       alert('Ya tienes una billetera creada en este dispositivo. Por seguridad, no puedes crear otra sin borrar la actual.');
-      navigate('/welcome');
+      navigate('/welcome', { replace: true });
     }
-  }, [vaultBlob, navigate]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const validation = validatePasswordStrength(password);
   const passwordsMatch = password === confirmPassword && password.length > 0;
@@ -58,7 +70,7 @@ export default function ImportWallet() {
     if (!isFormValid) return;
     try {
       await importExistingWallet(mnemonic, password);
-      navigate('/dashboard');
+      navigate('/dashboard', { replace: true }); // ← FIX: replace evita "Atrás" al flujo
     } catch (err) {}
   };
 
@@ -85,20 +97,25 @@ export default function ImportWallet() {
     setBackupError('');
     
     try {
-      // 1. Descifrar el archivo
+      // 1. Descifrar + validar estructura (backup.service.js hace la defensa principal)
       const decryptedData = await restoreBackupFile(backupFile, backupPassword);
       
-      // 2. Restaurar en los Stores
+      // 2. ← NUEVO: Validación redundante (defensa en profundidad)
+      if (!decryptedData.vaultBlob || typeof decryptedData.vaultBlob !== 'object') {
+        throw new Error('El respaldo no contiene una billetera válida.');
+      }
+      
+      // 3. Restaurar en stores (cada uno hace un único set atómico)
       restoreBackup(decryptedData);
-      if (decryptedData.addressBook) {
+      if (Array.isArray(decryptedData.addressBook) && decryptedData.addressBook.length > 0) {
         restoreContacts(decryptedData.addressBook);
       }
       
-      // 3. Redirigir al desbloqueo
+      // 4. ← FIX: replace: true evita que "Atrás" reentre al flujo de import
       alert('Respaldo restaurado con éxito. Por favor, ingresa tu contraseña maestra.');
-      navigate('/unlock');
+      navigate('/unlock', { replace: true });
     } catch (err) {
-      setBackupError(err.message);
+      setBackupError(err.message || 'No se pudo restaurar el respaldo.');
     } finally {
       setIsRestoring(false);
     }
@@ -109,25 +126,32 @@ export default function ImportWallet() {
       <div className="w-full max-w-md">
         <button onClick={() => navigate('/welcome')} className="text-gray-400 hover:text-purple-400 mb-6 transition-colors">← Atrás</button>
         <h1 className="text-3xl font-bold mb-2">Importar billetera</h1>
+        {/* ← NUEVO: subtítulo adaptado según contexto (con o sin tabs) */}
         <p className="text-gray-400 mb-6 text-sm">
-          Recupera tu acceso usando tu frase secreta o un archivo de respaldo.
+          {showTabs
+            ? 'Recupera tu acceso usando tu frase secreta o un archivo de respaldo.'
+            : (activeTab === 'backup'
+                ? 'Restaura tu billetera desde un archivo de respaldo local.'
+                : 'Recupera tu billetera usando tus 12 o 24 palabras.')}
         </p>
 
-        {/* TABS */}
-        <div className="flex px-1 border-b border-white/10 mb-6">
-          <button 
-            onClick={() => setActiveTab('mnemonic')} 
-            className={`flex-1 py-3 text-sm font-bold border-b-2 transition-colors ${activeTab === 'mnemonic' ? 'border-purple-500 text-purple-400' : 'border-transparent text-gray-500'}`}
-          >
-            Frase Semilla
-          </button>
-          <button 
-            onClick={() => setActiveTab('backup')} 
-            className={`flex-1 py-3 text-sm font-bold border-b-2 transition-colors ${activeTab === 'backup' ? 'border-purple-500 text-purple-400' : 'border-transparent text-gray-500'}`}
-          >
-            Archivo de Respaldo
-          </button>
-        </div>
+        {/* ← NUEVO: TABS condicionales. Solo si NO viene desde el modal. */}
+        {showTabs && (
+          <div className="flex px-1 border-b border-white/10 mb-6">
+            <button 
+              onClick={() => setActiveTab('mnemonic')} 
+              className={`flex-1 py-3 text-sm font-bold border-b-2 transition-colors ${activeTab === 'mnemonic' ? 'border-purple-500 text-purple-400' : 'border-transparent text-gray-500'}`}
+            >
+              Frase Semilla
+            </button>
+            <button 
+              onClick={() => setActiveTab('backup')} 
+              className={`flex-1 py-3 text-sm font-bold border-b-2 transition-colors ${activeTab === 'backup' ? 'border-purple-500 text-purple-400' : 'border-transparent text-gray-500'}`}
+            >
+              Archivo de Respaldo
+            </button>
+          </div>
+        )}
 
         {(error || localError) && activeTab === 'mnemonic' && (
           <div className="bg-red-900/50 border border-red-500 text-red-200 p-3 rounded-lg mb-4 text-sm">{localError || error}</div>
@@ -197,4 +221,4 @@ export default function ImportWallet() {
       </div>
     </div>
   );
-}
+                     }
