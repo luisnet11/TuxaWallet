@@ -15,11 +15,8 @@ export default function ImportWallet() {
   const { importExistingWallet, restoreBackup, isLoading, error, clearError, vaultBlob } = useWalletStore();
   const { restoreContacts } = useAddressBookStore();
 
-  // ← NUEVO: Detectar si venimos desde el modal con una pestaña preseleccionada.
-  // Si el usuario eligió "Archivo de Respaldo" en Welcome, la URL trae ?tab=backup
-  // y NO tiene sentido mostrarle un selector con la pestaña "Frase Semilla" otra vez.
-  const tabFromUrl = searchParams.get('tab'); // 'backup' | 'mnemonic' | null
-  const showTabs = !tabFromUrl;                // solo mostramos tabs si NO viene del modal
+  const tabFromUrl = searchParams.get('tab');
+  const showTabs = !tabFromUrl;
   const [activeTab, setActiveTab] = useState(tabFromUrl || 'mnemonic');
 
   // Estados Mnemonic
@@ -34,12 +31,6 @@ export default function ImportWallet() {
   const [backupError, setBackupError] = useState('');
   const [isRestoring, setIsRestoring] = useState(false);
 
-  // ← FIX CRÍTICO: Guard de entrada con useRef.
-  // BUG ANTERIOR: useEffect con [vaultBlob] reaccionaba al cambio de vaultBlob
-  // DURANTE el flujo de restore. Al hacer restoreBackup(...), vaultBlob pasaba
-  // de null → objeto, el effect disparaba y mostraba "Ya tienes una billetera",
-  // interrumpiendo la restauración (reproducido en incógnito por el Director).
-  // SOLUCIÓN: congelar el valor inicial al montar con useRef y evaluar UNA vez.
   const hadVaultOnMount = useRef(!!vaultBlob);
   useEffect(() => {
     if (hadVaultOnMount.current) {
@@ -70,7 +61,7 @@ export default function ImportWallet() {
     if (!isFormValid) return;
     try {
       await importExistingWallet(mnemonic, password);
-      navigate('/dashboard', { replace: true }); // ← FIX: replace evita "Atrás" al flujo
+      navigate('/dashboard', { replace: true });
     } catch (err) {}
   };
 
@@ -97,21 +88,17 @@ export default function ImportWallet() {
     setBackupError('');
     
     try {
-      // 1. Descifrar + validar estructura (backup.service.js hace la defensa principal)
       const decryptedData = await restoreBackupFile(backupFile, backupPassword);
       
-      // 2. ← NUEVO: Validación redundante (defensa en profundidad)
       if (!decryptedData.vaultBlob || typeof decryptedData.vaultBlob !== 'object') {
         throw new Error('El respaldo no contiene una billetera válida.');
       }
       
-      // 3. Restaurar en stores (cada uno hace un único set atómico)
       restoreBackup(decryptedData);
       if (Array.isArray(decryptedData.addressBook) && decryptedData.addressBook.length > 0) {
         restoreContacts(decryptedData.addressBook);
       }
       
-      // 4. ← FIX: replace: true evita que "Atrás" reentre al flujo de import
       alert('Respaldo restaurado con éxito. Por favor, ingresa tu contraseña maestra.');
       navigate('/unlock', { replace: true });
     } catch (err) {
@@ -124,9 +111,18 @@ export default function ImportWallet() {
   return (
     <div className="min-h-screen bg-gray-950 text-white flex flex-col items-center p-6">
       <div className="w-full max-w-md">
-        <button onClick={() => navigate('/welcome')} className="text-gray-400 hover:text-purple-400 mb-6 transition-colors">← Atrás</button>
-        <h1 className="text-3xl font-bold mb-2">Importar billetera</h1>
-        {/* ← NUEVO: subtítulo adaptado según contexto (con o sin tabs) */}
+        
+        {/* CABECERA CORREGIDA: Botón con el estilo de la app */}
+        <div className="flex items-center space-x-4 mb-6">
+          <button 
+            onClick={() => navigate('/welcome')} 
+            className="p-2 bg-gray-900 rounded-lg hover:bg-gray-800 transition-colors flex-shrink-0"
+          >
+            <ChevronLeft size={20} />
+          </button>
+          <h1 className="text-2xl font-bold">Importar billetera</h1>
+        </div>
+
         <p className="text-gray-400 mb-6 text-sm">
           {showTabs
             ? 'Recupera tu acceso usando tu frase secreta o un archivo de respaldo.'
@@ -135,7 +131,7 @@ export default function ImportWallet() {
                 : 'Recupera tu billetera usando tus 12 o 24 palabras.')}
         </p>
 
-        {/* ← NUEVO: TABS condicionales. Solo si NO viene desde el modal. */}
+        {/* TABS condicionales */}
         {showTabs && (
           <div className="flex px-1 border-b border-white/10 mb-6">
             <button 
@@ -221,4 +217,4 @@ export default function ImportWallet() {
       </div>
     </div>
   );
-                     }
+}
