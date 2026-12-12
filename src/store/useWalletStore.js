@@ -10,7 +10,7 @@ import {
   deriveAccount,
 } from '../vault/walletVault.js';
 import { getTuxaPublicClient, createTuxaWalletClient, ERC20_ABI } from '../services/viemClient.js';
-import { DEFAULT_TOKENS, TOKEN_MAP } from '../config/tokens.config.js'; // <-- Importamos TOKEN_MAP
+import { DEFAULT_TOKENS, TOKEN_MAP } from '../config/tokens.config.js';
 import { isNativeToken } from '../utils/tokenHelpers.js';
 
 export const useWalletStore = create(
@@ -33,34 +33,32 @@ export const useWalletStore = create(
       setFiatCurrency: (currency) => set({ fiatCurrency: currency }),
       clearError: () => set({ error: null }),
 
-      // Sincroniza tokens importados que ahora son oficiales
-      syncOfficialTokens: () => {
-        const { trackedTokens } = get();
-        let changed = false;
+      // LÓGICA DE RESTAURACIÓN
+      restoreBackup: (backupData) => {
+        const state = get();
         
-        const updatedTokens = trackedTokens.map(t => {
-          const isNowOfficial = !!TOKEN_MAP[t.address.toLowerCase()];
-          if (isNowOfficial) {
-            if (!t.verified || t.logoURI) {
-              changed = true;
-              // Si es oficial, borramos el logo personalizado para usar el oficial
-              return { ...t, verified: true, logoURI: null };
+        const mergedTokens = [...state.trackedTokens];
+        if (backupData.trackedTokens) {
+          backupData.trackedTokens.forEach(t => {
+            if (!mergedTokens.find(x => x.address.toLowerCase() === t.address.toLowerCase())) {
+              mergedTokens.push(t);
             }
-          }
-          return t;
+          });
+        }
+
+        const mergedFavs = [...new Set([...state.favoriteTokens, ...(backupData.favoriteTokens || [])])];
+        const mergedHidden = [...new Set([...state.hiddenTokens, ...(backupData.hiddenTokens || [])])];
+
+        set({
+          vaultBlob: backupData.vaultBlob || state.vaultBlob,
+          trackedTokens: mergedTokens,
+          favoriteTokens: mergedFavs,
+          hiddenTokens: mergedHidden,
+          fiatCurrency: backupData.fiatCurrency || state.fiatCurrency,
+          isUnlocked: false,
+          activeAccount: null,
+          mnemonicSession: null,
         });
-
-        if (changed) set({ trackedTokens: updatedTokens });
-      },
-
-      updateTokenLogo: (address, newLogoURI) => {
-        set((state) => ({
-          trackedTokens: state.trackedTokens.map(t => 
-            t.address.toLowerCase() === address.toLowerCase() 
-              ? { ...t, logoURI: newLogoURI.trim() || null } 
-              : t
-          )
-        }));
       },
 
       toggleFavoriteToken: (address) => {
@@ -157,8 +155,6 @@ export const useWalletStore = create(
             activeAccount: updatedBlob.accounts[0], isLoading: false,
             trackedTokens: trackedTokens && trackedTokens.length > 0 ? trackedTokens : DEFAULT_TOKENS,
           });
-          
-          // Ejecutamos la sincronización después de cargar la billetera
           get().syncOfficialTokens();
         } catch (err) {
           set({ isLoading: false, error: 'Contraseña incorrecta o datos corruptos.' });
@@ -217,18 +213,13 @@ export const useWalletStore = create(
 
       addTrackedToken: (tokenData) => {
         const { trackedTokens, hiddenTokens } = get();
-        
         if (hiddenTokens.includes(tokenData.address.toLowerCase())) {
           set({ hiddenTokens: hiddenTokens.filter(a => a !== tokenData.address.toLowerCase()) });
         }
-
         if (trackedTokens.find(t => t.address.toLowerCase() === tokenData.address.toLowerCase())) {
           return; 
         }
-        
-        // Verificamos si es oficial al momento de importar
         const isOfficial = !!TOKEN_MAP[tokenData.address.toLowerCase()];
-        
         const newToken = { 
           ...tokenData, 
           verified: isOfficial,
@@ -236,6 +227,32 @@ export const useWalletStore = create(
         };
         set({ trackedTokens: [...trackedTokens, newToken], error: null });
         return newToken;
+      },
+
+      syncOfficialTokens: () => {
+        const { trackedTokens } = get();
+        let changed = false;
+        const updatedTokens = trackedTokens.map(t => {
+          const isNowOfficial = !!TOKEN_MAP[t.address.toLowerCase()];
+          if (isNowOfficial) {
+            if (!t.verified || t.logoURI) {
+              changed = true;
+              return { ...t, verified: true, logoURI: null };
+            }
+          }
+          return t;
+        });
+        if (changed) set({ trackedTokens: updatedTokens });
+      },
+
+      updateTokenLogo: (address, newLogoURI) => {
+        set((state) => ({
+          trackedTokens: state.trackedTokens.map(t => 
+            t.address.toLowerCase() === address.toLowerCase() 
+              ? { ...t, logoURI: newLogoURI.trim() || null } 
+              : t
+          )
+        }));
       },
 
       estimateGasFee: async (tokenAddress, toAddress, amount) => {
@@ -248,7 +265,6 @@ export const useWalletStore = create(
           const account = privateKeyToAccount(privateKey);
 
           let txParams = { account, to: toAddress, type: 'legacy' };
-
           if (isNativeToken(tokenAddress)) {
             txParams.value = parseEther(amount.toString());
           } else {
@@ -261,14 +277,10 @@ export const useWalletStore = create(
 
           const gasLimit = await publicClient.estimateGas(txParams);
           const gasPrice = await publicClient.getGasPrice();
-          
           const feeWei = gasLimit * gasPrice;
           const feeEth = formatEther(feeWei);
 
-          if (Number(feeEth) < 0.00001 || gasPrice === 0n) {
-             return { feeEth: '0.0000', isFree: true };
-          }
-
+          if (Number(feeEth) < 0.00001 || gasPrice === 0n) return { feeEth: '0.0000', isFree: true };
           return { feeEth: Number(feeEth).toFixed(6), isFree: false };
         } catch (error) {
           return { feeEth: '0.0000', isFree: true };
@@ -297,12 +309,9 @@ export const useWalletStore = create(
             return { success: true, hash: signedTx, message: `✅ Firma exitosa.` };
           } else {
             const hash = await walletClient.sendTransaction(preparedTx);
-            
             addPendingTransaction({ hash, type: 'send', amount: amountEther, symbol: 'ETH', to: toAddress });
-
             const receipt = await publicClient.waitForTransactionReceipt({ hash });
             removePendingTransaction(hash);
-
             const gasUsed = receipt.gasUsed;
             const effectiveGasPrice = receipt.effectiveGasPrice || 0n;
             const feeWei = gasUsed * effectiveGasPrice;
@@ -347,12 +356,9 @@ export const useWalletStore = create(
             return { success: true, hash: signedTx, message: `✅ Firma ERC-20 exitosa.` };
           } else {
             const hash = await walletClient.sendTransaction(preparedTx);
-            
             addPendingTransaction({ hash, type: 'send', amount: amount, symbol: token.symbol, to: toAddress });
-
             const receipt = await publicClient.waitForTransactionReceipt({ hash });
             removePendingTransaction(hash);
-
             const gasUsed = receipt.gasUsed;
             const effectiveGasPrice = receipt.effectiveGasPrice || 0n;
             const feeWei = gasUsed * effectiveGasPrice;
