@@ -1,17 +1,22 @@
 import { generateSalt, deriveKey, encryptData, decryptData } from '../vault/crypto.service.js';
 
-const AAD = 'tuxa-backup-v1';
+const AAD = 'tuxa-backup-v2'; // Versión 2: Ahora guardamos la semilla, no el vaultBlob
 
 /**
  * Empaqueta y cifra el estado completo de la billetera.
+ * AHORA recibe la semilla (mnemonic) para no requerir la clave vieja al importar.
  */
-export async function createBackupFile(data, password) {
+export async function createBackupFile(data, password, mnemonicSession) {
+  if (!mnemonicSession) {
+    throw new Error('Se requiere la semilla activa para exportar el respaldo.');
+  }
+
   const salt = generateSalt();
   const key = await deriveKey(password, salt);
   
-  // Empaquetamos todo en un solo string JSON
+  // Empaquetamos todo en un solo string JSON (incluyendo la semilla directamente)
   const payloadString = JSON.stringify({
-    vaultBlob: data.vaultBlob,
+    mnemonic: mnemonicSession, // ← NUEVO: Guardamos la semilla
     trackedTokens: data.trackedTokens,
     favoriteTokens: data.favoriteTokens,
     hiddenTokens: data.hiddenTokens,
@@ -19,11 +24,10 @@ export async function createBackupFile(data, password) {
     addressBook: data.addressBook
   });
 
-  // Ciframos el paquete completo con AES-GCM
   const encrypted = await encryptData(payloadString, key, AAD);
 
   return {
-    version: 1,
+    version: 2, // ← NUEVO: Versión 2
     salt,
     iv: encrypted.iv,
     ciphertext: encrypted.ciphertext
@@ -32,28 +36,22 @@ export async function createBackupFile(data, password) {
 
 /**
  * Descifra y valida un archivo de respaldo.
- *
- * FIX: Se añade validación estructural del payload descifrado.
- * Sin esto, un respaldo criptográficamente válido pero estructuralmente
- * incompleto (versiones antiguas, JSON manipulado antes de re-cifrar, etc.)
- * llegaba a restoreBackup() y éste caía en fallback silencioso:
- *   vaultBlob: backupData.vaultBlob || state.vaultBlob
- * dejando state.vaultBlob = null sin lanzar error, mostrando "éxito"
- * al usuario y navegando a /unlock con store vacío → "No hay billetera".
  */
 export async function restoreBackupFile(backupFile, password) {
-  // ← NUEVO: Validación del sobre externo
   if (!backupFile || typeof backupFile !== 'object') {
     throw new Error('Archivo de respaldo inválido.');
   }
-  if (backupFile.version !== 1) {
+  
+  // Aceptamos versión 1 (antigua) o 2 (nueva)
+  if (backupFile.version !== 1 && backupFile.version !== 2) {
     throw new Error('Versión de respaldo no soportada.');
   }
   if (!backupFile.salt || !backupFile.iv || !backupFile.ciphertext) {
     throw new Error('El archivo de respaldo está incompleto o corrupto.');
   }
 
-  // ← Descifrado (igual que antes)
+  const aad = backupFile.version === 1 ? 'tuxa-backup-v1' : 'tuxa-backup-v2';
+
   let payload;
   try {
     const key = await deriveKey(password, backupFile.salt);
@@ -61,33 +59,24 @@ export async function restoreBackupFile(backupFile, password) {
       backupFile.ciphertext,
       key,
       backupFile.iv,
-      AAD
+      aad
     );
     payload = JSON.parse(decryptedString);
   } catch (error) {
     throw new Error('Contraseña incorrecta o archivo de respaldo corrupto.');
   }
 
-  // ← NUEVO: Validación estructural del payload descifrado
   if (!payload || typeof payload !== 'object') {
     throw new Error('Respaldo inválido: contenido no reconocible.');
   }
-  if (
-    !payload.vaultBlob ||
-    typeof payload.vaultBlob !== 'object' ||
-    !Array.isArray(payload.vaultBlob.accounts) ||
-    payload.vaultBlob.accounts.length === 0
-  ) {
-    throw new Error('Respaldo inválido: no contiene cuentas de billetera.');
-  }
 
-  // ← NUEVO: Normalización con defaults seguros para arrays/strings
   return {
-    vaultBlob: payload.vaultBlob,
+    mnemonic: payload.mnemonic || null, // ← NUEVO: Puede venir (v2)
+    vaultBlob: payload.vaultBlob || null, // ← Antiguo (v1)
     trackedTokens: Array.isArray(payload.trackedTokens) ? payload.trackedTokens : [],
     favoriteTokens: Array.isArray(payload.favoriteTokens) ? payload.favoriteTokens : [],
     hiddenTokens: Array.isArray(payload.hiddenTokens) ? payload.hiddenTokens : [],
     fiatCurrency: typeof payload.fiatCurrency === 'string' ? payload.fiatCurrency : 'usd',
     addressBook: Array.isArray(payload.addressBook) ? payload.addressBook : [],
   };
-}
+                    }
