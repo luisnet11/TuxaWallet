@@ -61,7 +61,7 @@ export default function Settings() {
     setSeedError('');
   };
 
-  // NUEVA LÓGICA DE EXPORTACIÓN
+  // LÓGICA DE EXPORTACIÓN ACTUALIZADA (v2)
   const handleExportBackup = async () => {
     const pwd = prompt('Crea una contraseña segura para cifrar el archivo de respaldo:');
     if (!pwd) return;
@@ -70,8 +70,13 @@ export default function Settings() {
       const walletState = useWalletStore.getState();
       const bookState = useAddressBookStore.getState();
       
+      // ← NUEVO: Extraemos la semilla de la sesión activa
+      const mnemonic = walletState.mnemonicSession;
+      if (!mnemonic) {
+        throw new Error('No se pudo acceder a la semilla. Vuelve a desbloquear la billetera.');
+      }
+
       const dataToBackup = {
-        vaultBlob: walletState.vaultBlob,
         trackedTokens: walletState.trackedTokens,
         favoriteTokens: walletState.favoriteTokens,
         hiddenTokens: walletState.hiddenTokens,
@@ -79,7 +84,8 @@ export default function Settings() {
         addressBook: bookState.contacts
       };
 
-      const encryptedFile = await createBackupFile(dataToBackup, pwd);
+      // ← NUEVO: Pasamos 'mnemonic' como tercer argumento
+      const encryptedFile = await createBackupFile(dataToBackup, pwd, mnemonic);
       
       const blob = new Blob([JSON.stringify(encryptedFile, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -287,4 +293,4 @@ export default function Settings() {
       )}
     </div>
   );
-      }
+        }
