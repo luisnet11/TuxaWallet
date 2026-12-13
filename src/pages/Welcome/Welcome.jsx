@@ -76,13 +76,14 @@ export default function Welcome() {
 
             <p className="text-sm text-gray-400 mb-6">
               {modalAction === 'create' 
-                ? 'Elige cómo quieres generar y proteger tu nueva billetera.' 
+                ? 'Genera una nueva frase semilla para proteger tu billetera.' 
                 : 'Elige cómo quieres recuperar el acceso a tu billetera.'}
             </p>
 
             <div className="space-y-3">
+              {/* BOTÓN 1: SEMILLA (Sirve para Crear o Importar) */}
               <button 
-                onClick={() => navigate(modalAction === 'create' ? '/create-wallet' : '/import-wallet')}
+                onClick={() => navigate(modalAction === 'create' ? '/create-wallet' : '/import-mnemonic')}
                 className="w-full flex items-center justify-between p-4 rounded-xl bg-gray-950 border border-white/10 hover:bg-gray-800 transition-colors text-left"
               >
                 <div className="flex items-center space-x-3">
@@ -91,31 +92,34 @@ export default function Welcome() {
                   </div>
                   <div>
                     <p className="font-bold text-white text-sm">Por frase secreta de recuperación</p>
-                    <p className="text-xs text-gray-400">Usa tus 12 o 24 palabras.</p>
+                    <p className="text-xs text-gray-400">{modalAction === 'create' ? 'Generar nueva frase.' : 'Usa tus 12 o 24 palabras.'}</p>
                   </div>
                 </div>
                 <ChevronRight size={16} className="text-gray-500" />
               </button>
 
-              <button 
-                onClick={() => navigate('/import-wallet?tab=backup')}
-                className="w-full flex items-center justify-between p-4 rounded-xl bg-gray-950 border border-white/10 hover:bg-gray-800 transition-colors text-left"
-              >
-                <div className="flex items-center space-x-3">
-                  <div className="p-2 bg-blue-500/20 rounded-lg text-blue-400">
-                    <UploadCloud size={20} />
+              {/* BOTÓN 2: BACKUP (Solo se muestra si es Importar) */}
+              {modalAction === 'import' && (
+                <button 
+                  onClick={() => navigate('/import-backup')}
+                  className="w-full flex items-center justify-between p-4 rounded-xl bg-gray-950 border border-white/10 hover:bg-gray-800 transition-colors text-left"
+                >
+                  <div className="flex items-center space-x-3">
+                    <div className="p-2 bg-blue-500/20 rounded-lg text-blue-400">
+                      <UploadCloud size={20} />
+                    </div>
+                    <div>
+                      <p className="font-bold text-white text-sm">Archivo de Respaldo Local</p>
+                      <p className="text-xs text-gray-400">Restaura contactos, tokens y semilla.</p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="font-bold text-white text-sm">Archivo de Respaldo Local</p>
-                    <p className="text-xs text-gray-400">Restaura contactos, tokens y semilla.</p>
-                  </div>
-                </div>
-                <ChevronRight size={16} className="text-gray-500" />
-              </button>
+                  <ChevronRight size={16} className="text-gray-500" />
+                </button>
+              )}
             </div>
           </div>
         </div>
       )}
     </div>
   );
-                }
+}
