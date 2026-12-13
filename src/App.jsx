@@ -6,7 +6,8 @@ import useAutoLock from './hooks/useAutoLock.js';
 
 import Welcome from './pages/Welcome/Welcome.jsx';
 import CreateWallet from './pages/CreateWallet/CreateWallet.jsx';
-import ImportWallet from './pages/ImportWallet/ImportWallet.jsx';
+import ImportMnemonic from './pages/ImportMnemonic/ImportMnemonic.jsx';
+import ImportBackup from './pages/ImportBackup/ImportBackup.jsx';
 import UnlockWallet from './pages/UnlockWallet/UnlockWallet.jsx';
 import Dashboard from './pages/Dashboard/Dashboard.jsx';
 import AddressBook from './pages/AddressBook/AddressBook.jsx';
@@ -40,7 +41,10 @@ function AppContent() {
       <Routes>
         <Route path="/welcome" element={<Welcome />} />
         <Route path="/create-wallet" element={<CreateWallet />} />
-        <Route path="/import-wallet" element={<ImportWallet />} />
+        
+        {/* NUEVAS RUTAS INDEPENDIENTES */}
+        <Route path="/import-mnemonic" element={<ImportMnemonic />} />
+        <Route path="/import-backup" element={<ImportBackup />} />
         
         <Route 
           path="/unlock" 
