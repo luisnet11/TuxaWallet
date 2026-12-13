@@ -5,7 +5,6 @@ import { useWalletStore } from '../../store/useWalletStore.js';
 import { useAddressBookStore } from '../../store/useAddressBookStore.js';
 import { validatePasswordStrength } from '../../vault/crypto.service.js';
 import { restoreBackupFile } from '../../services/backup.service.js';
-import { unlockWallet } from '../../vault/walletVault.js';
 import PasswordInput from '../../components/PasswordInput.jsx';
 
 export default function ImportBackup() {
@@ -16,7 +15,6 @@ export default function ImportBackup() {
   const [step, setStep] = useState(1);
   const [backupFile, setBackupFile] = useState(null);
   const [backupPassword, setBackupPassword] = useState('');
-  const [oldPassword, setOldPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
   
@@ -26,7 +24,6 @@ export default function ImportBackup() {
   const [error, setError] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
 
-  // Guard: Si ya hay billetera al entrar, redirigir.
   const hadVaultOnMount = useRef(!!vaultBlob);
   useEffect(() => {
     if (hadVaultOnMount.current) {
@@ -51,15 +48,26 @@ export default function ImportBackup() {
     reader.readAsText(file);
   };
 
-  // PASO 1: Descifrar el paquete exterior (usando la clave de respaldo)
+  // PASO 1: Descifrar el paquete (usando la clave de respaldo) y extraer la semilla
   const handleStep1 = async () => {
     if (!backupFile || !backupPassword) return;
     setIsProcessing(true);
     setError('');
     try {
       const data = await restoreBackupFile(backupFile, backupPassword);
-      setDecryptedData(data);
-      setStep(2);
+      
+      // Si es un respaldo v2 (nuevo), ya tenemos la semilla directamente
+      if (data.mnemonic) {
+        setRecoveredMnemonic(data.mnemonic);
+        setDecryptedData(data);
+        setStep(2);
+      } else if (data.vaultBlob) {
+        // Respaldo v1 (antiguo). Requiere clave vieja (no implementado para no confundir al usuario).
+        // Como el Director pidió eliminar la clave vieja, pedimos re-exportar.
+        throw new Error('Este es un archivo de respaldo antiguo. Por favor, expórtalo de nuevo desde la configuración de la billetera para usar el nuevo formato seguro.');
+      } else {
+        throw new Error('El archivo no contiene una billetera válida.');
+      }
     } catch (err) {
       setError(err.message || 'Contraseña de respaldo incorrecta.');
     } finally {
@@ -67,24 +75,8 @@ export default function ImportBackup() {
     }
   };
 
-  // PASO 2: Extraer la semilla (usando la clave maestra antigua)
+  // PASO 2: Crear nueva llave local y guardar todo
   const handleStep2 = async () => {
-    if (!oldPassword) return;
-    setIsProcessing(true);
-    setError('');
-    try {
-      const { mnemonic } = await unlockWallet(decryptedData.vaultBlob, oldPassword);
-      setRecoveredMnemonic(mnemonic);
-      setStep(3);
-    } catch (err) {
-      setError('Contraseña maestra antigua incorrecta.');
-    } finally {
-      setIsProcessing(false);
-    }
-  };
-
-  // PASO 3: Crear nueva llave local y guardar todo
-  const handleStep3 = async () => {
     const validation = validatePasswordStrength(newPassword);
     if (!validation.valid) {
       setError('La nueva contraseña no cumple los requisitos.');
@@ -175,25 +167,12 @@ export default function ImportBackup() {
         {/* PASO 2 */}
         {step === 2 && (
           <div className="space-y-4">
-            <p className="text-gray-400 text-sm mb-2">Paquete abierto. Ahora ingresa la <strong>Contraseña Maestra</strong> que tenías en el dispositivo anterior para desbloquear tu semilla.</p>
-
-            <PasswordInput label="Contraseña Maestra Antigua" value={oldPassword} onChange={(e) => setOldPassword(e.target.value)} placeholder="La clave que usabas antes" isValid={oldPassword.length > 0} />
-
-            <button onClick={handleStep2} disabled={!oldPassword || isProcessing} className="w-full bg-purple-600 hover:bg-purple-500 text-white font-bold py-3 rounded-lg transition-colors disabled:opacity-50 mt-4">
-              {isProcessing ? 'Verificando...' : 'Desbloquear Semilla'}
-            </button>
-          </div>
-        )}
-
-        {/* PASO 3 */}
-        {step === 3 && (
-          <div className="space-y-4">
             <p className="text-gray-400 text-sm mb-2">¡Semilla recuperada! Ahora crea una <strong>nueva contraseña</strong> para proteger esta billetera en este dispositivo.</p>
 
             <PasswordInput label="Nueva Contraseña" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="Nueva clave local" isValid={validatePasswordStrength(newPassword).valid} />
             <PasswordInput label="Confirmar Nueva Contraseña" value={confirmNewPassword} onChange={(e) => setConfirmNewPassword(e.target.value)} placeholder="Repite la nueva clave" isValid={newPassword === confirmNewPassword && newPassword.length > 0} />
 
-            <button onClick={handleStep3} disabled={!newPassword || !confirmNewPassword || isProcessing} className="w-full bg-purple-600 hover:bg-purple-500 text-white font-bold py-3 rounded-lg transition-colors disabled:opacity-50 mt-4">
+            <button onClick={handleStep2} disabled={!newPassword || !confirmNewPassword || isProcessing} className="w-full bg-purple-600 hover:bg-purple-500 text-white font-bold py-3 rounded-lg transition-colors disabled:opacity-50 mt-4">
               {isProcessing ? 'Restaurando...' : 'Restaurar y Entrar'}
             </button>
           </div>
@@ -201,4 +180,4 @@ export default function ImportBackup() {
       </div>
     </div>
   );
-        }
+                       }
