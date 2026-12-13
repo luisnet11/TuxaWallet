@@ -1,7 +1,8 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useWalletStore } from '../../store/useWalletStore.js';
 import { validatePasswordStrength } from '../../vault/crypto.service.js';
+import { ChevronLeft } from 'lucide-react';
 import PasswordInput from '../../components/PasswordInput.jsx';
 
 export default function CreateWallet() {
@@ -14,14 +15,14 @@ export default function CreateWallet() {
   const [hasSaved, setHasSaved] = useState(false);
   const [localError, setLocalError] = useState('');
 
-// SEGURIDAD: Solo comprobar al entrar a la página (montaje)
-useEffect(() => {
-  const currentVault = useWalletStore.getState().vaultBlob;
-  if (currentVault) {
-    alert('Ya tienes una billetera creada en este dispositivo. Por seguridad, no puedes crear otra sin borrar la actual.');
-    navigate('/welcome');
-  }
-}, [navigate]);
+  // Guard de montaje estricto usando useRef
+  const hadVaultOnMount = useRef(!!vaultBlob);
+  useEffect(() => {
+    if (hadVaultOnMount.current) {
+      alert('Ya tienes una billetera creada en este dispositivo. Por seguridad, no puedes crear otra sin borrar la actual.');
+      navigate('/welcome', { replace: true });
+    }
+  }, [navigate]);
 
   const validation = validatePasswordStrength(password);
   const passwordsMatch = password === confirmPassword && password.length > 0;
@@ -47,7 +48,7 @@ useEffect(() => {
       setMnemonic(null);
       setPassword('');
       setConfirmPassword('');
-      navigate('/dashboard'); // Próximamente lo crearemos
+      navigate('/dashboard', { replace: true });
     }
   };
 
@@ -55,8 +56,16 @@ useEffect(() => {
     return (
       <div className="min-h-screen bg-gray-950 text-white flex flex-col items-center p-6">
         <div className="w-full max-w-md">
-          <button onClick={() => navigate('/welcome')} className="text-gray-400 hover:text-purple-400 mb-6 transition-colors">← Atrás</button>
-          <h1 className="text-3xl font-bold mb-2">Crea una contraseña</h1>
+          <div className="flex items-center space-x-4 mb-6">
+            <button 
+              onClick={() => navigate('/welcome')} 
+              className="p-2 bg-gray-900 rounded-lg hover:bg-gray-800 transition-colors flex-shrink-0"
+            >
+              <ChevronLeft size={20} />
+            </button>
+            <h1 className="text-2xl font-bold">Crear Billetera</h1>
+          </div>
+          
           <p className="text-gray-400 mb-8 text-sm">
             Crea una contraseña para cifrar tu billetera en este dispositivo. La necesitarás cada vez que la desbloquees.
           </p>
@@ -110,7 +119,7 @@ useEffect(() => {
     );
   }
 
-  // --- FLUJO 2: MOSTRAR SEMILLA (CON DISEÑO MORADO Y AJUSTE DE TEXTO) ---
+  // --- FLUJO 2: MOSTRAR SEMILLA ---
   return (
     <div className="min-h-screen bg-gray-950 text-white flex flex-col items-center p-6">
       <div className="w-full max-w-md">
@@ -119,7 +128,6 @@ useEffect(() => {
           Anota estas 24 palabras en un lugar seguro. Es la única forma de recuperar tu billetera.
         </p>
 
-        {/* Grid de palabras con fondo morado oscuro y texto adaptable */}
         <div className="bg-purple-950/40 border border-purple-800/50 rounded-xl p-3 mb-6 grid grid-cols-3 gap-2">
           {mnemonic.split(' ').map((word, i) => (
             <div key={i} className="bg-purple-900/50 p-2 rounded flex items-center justify-center">
