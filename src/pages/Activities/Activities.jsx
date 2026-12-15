@@ -34,7 +34,22 @@ function getDateGroup(isoString) {
   });
 }
 
-/** Burbuja única para TxIcon según type/category/direction. */
+/**
+ * ← NUEVO: devuelve el signo correcto para el monto.
+ *   - Sin signo si es "0" o si empieza con "<" (ínfimo, ya se lee claro).
+ *   - "-" para out, "+" para in, "±" para self.
+ * Motivo: evita "-0 ETH" (bug) y "-<0.00000001 NEAR" (feo).
+ */
+function getAmountSign(amount, direction) {
+  if (!amount) return '';
+  if (amount === '0') return '';
+  if (amount.startsWith('<')) return '';
+  if (direction === 'out') return '-';
+  if (direction === 'in') return '+';
+  if (direction === 'self') return '±';
+  return '';
+}
+
 function getBubble(tx) {
   if (tx.type === 'swap' || tx.category === 'swap') return 'swap';
   if (tx.type === 'bridge' || tx.category === 'bridge') return 'bridge';
@@ -46,7 +61,6 @@ function getBubble(tx) {
   return tx.isSender ? 'out' : 'in';
 }
 
-/** Título de la fila (acción legible). */
 function getTitle(tx) {
   const sym = tx.symbol || 'ETH';
   if (tx.type === 'swap') return 'Swap';
@@ -70,7 +84,6 @@ function getTitle(tx) {
   return tx.method || 'Interacción';
 }
 
-/** Píldora de categoría (label + clases de color). */
 function getPill(tx) {
   if (tx.category === 'swap') {
     return { label: 'Swap', cls: 'bg-orange-500/20 text-orange-400' };
@@ -84,14 +97,12 @@ function getPill(tx) {
   if (tx.category === 'contract') {
     return { label: 'Contrato', cls: 'bg-gray-500/20 text-gray-400' };
   }
-  // P2P
   const isNative = !tx.tokenAddress;
   return isNative
     ? { label: 'Nativo', cls: 'bg-gray-500/20 text-gray-300' }
     : { label: 'Token ERC-20', cls: 'bg-purple-500/20 text-purple-300' };
 }
 
-/** Status → { label, cls }. */
 function getStatus(tx) {
   if (tx.status !== 'ok') return { label: 'Fallida', cls: 'text-red-400' };
   if (tx.confirmations === 0) {
@@ -100,13 +111,10 @@ function getStatus(tx) {
   return { label: 'Confirmada', cls: 'text-gray-400' };
 }
 
-/** Buscar contacto en libreta por dirección (case-insensitive). */
 function findContactLabel(address, contacts) {
   if (!address || !Array.isArray(contacts)) return null;
   const lower = address.toLowerCase();
-  const c = contacts.find(
-    (x) => (x.address || '').toLowerCase() === lower
-  );
+  const c = contacts.find((x) => (x.address || '').toLowerCase() === lower);
   return c?.label || null;
 }
 
@@ -120,12 +128,10 @@ export default function Activities() {
   const { transactions: cachedTxs, addTransactions } = useTransactionStore();
   const { contacts } = useAddressBookStore();
 
-  // Lookup en trackedTokens: lo usamos para pasar logoURI de comunidad a TxIcon
   const trackedTokens = useWalletStore((s) => s.trackedTokens);
 
   const addressKey = activeAccount?.address?.toLowerCase();
 
-  // Estados
   const [isLoading, setIsLoading] = useState(!cachedTxs[addressKey]?.length);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -133,15 +139,12 @@ export default function Activities() {
   const [errorMsg, setErrorMsg] = useState(null);
   const [degraded, setDegraded] = useState(false);
 
-  // Modales
   const [showFilterModal, setShowFilterModal] = useState(false);
   const [selectedTx, setSelectedTx] = useState(null);
   const [filters, setFilters] = useState({ type: 'all', status: 'all' });
 
-  // Transacciones visibles (cache store)
   const displayTxs = cachedTxs[addressKey] || [];
 
-  // 1. Carga inicial
   const loadInitial = async (isRefresh = false) => {
     if (!addressKey) return;
     if (isRefresh) setIsRefreshing(true);
@@ -167,7 +170,6 @@ export default function Activities() {
   };
 
   useEffect(() => {
-    // Limpiar cursor al cambiar de cuenta
     setNextPage(null);
     setErrorMsg(null);
     setDegraded(false);
@@ -175,7 +177,6 @@ export default function Activities() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [addressKey]);
 
-  // 2. Paginación
   const handleLoadMore = async () => {
     if (!nextPage || isLoadingMore) return;
     setIsLoadingMore(true);
@@ -187,7 +188,6 @@ export default function Activities() {
         addTransactions(addressKey, result.data);
         setNextPage(result.nextPage);
       }
-      // Si esta página también quedó degradada, persistimos el flag
       if (result.degraded) setDegraded(true);
     } catch (e) {
       setErrorMsg('Error al cargar más transacciones.');
@@ -196,14 +196,11 @@ export default function Activities() {
     }
   };
 
-  // 3. Filtrado y agrupación por fecha
   const groupedTransactions = useMemo(() => {
     const filtered = displayTxs.filter((tx) => {
-      // Estado
       if (filters.status !== 'all' && tx.status !== filters.status) {
         return false;
       }
-      // Tipo
       if (filters.type !== 'all') {
         if (filters.type === 'send' && tx.direction !== 'out') return false;
         if (filters.type === 'receive' && tx.direction !== 'in') return false;
@@ -226,7 +223,6 @@ export default function Activities() {
 
   if (!activeAccount) return null;
 
-  // Lookup de logoURI personalizado (solo para tokens de comunidad importados)
   const getCustomLogoURI = (tokenAddress) => {
     if (!tokenAddress) return null;
     const lower = tokenAddress.toLowerCase();
@@ -238,7 +234,6 @@ export default function Activities() {
 
   return (
     <div className="max-w-md mx-auto min-h-screen bg-gray-950 text-white flex flex-col relative pb-10">
-      {/* HEADER */}
       <header className="p-4 flex items-center justify-between bg-gray-950 z-20 sticky top-0 border-b border-white/5">
         <button
           onClick={() => navigate('/dashboard')}
@@ -279,7 +274,6 @@ export default function Activities() {
       </header>
 
       <main className="flex-1 px-4 overflow-y-auto mt-4">
-        {/* BANNER DEGRADADO */}
         {degraded && (
           <div className="bg-yellow-500/10 border border-yellow-500/20 text-yellow-400 p-3 rounded-xl text-xs flex items-center gap-2 mb-4">
             <AlertCircle size={16} className="shrink-0" />
@@ -287,7 +281,6 @@ export default function Activities() {
           </div>
         )}
 
-        {/* ERROR */}
         {errorMsg && (
           <div className="bg-red-500/10 border border-red-500/20 text-red-400 p-3 rounded-xl text-xs flex items-center gap-2 mb-4">
             <AlertCircle size={16} className="shrink-0" />
@@ -327,8 +320,10 @@ export default function Activities() {
                     const pill = getPill(tx);
                     const status = getStatus(tx);
 
-                    // Contraparte + lookup en libreta
-                    const other = tx.isSender ? tx.to : tx.from;
+                    // ← CAMBIO: usar counterparty real (fallback para txs viejas en caché)
+                    const other = tx.isSender
+                      ? (tx.counterpartyTo || tx.to)
+                      : (tx.counterpartyFrom || tx.from);
                     const contactLabel = findContactLabel(other, contacts);
                     const counterpartyDisplay = contactLabel
                       ? contactLabel
@@ -336,10 +331,8 @@ export default function Activities() {
                         ? `${other.slice(0, 6)}...${other.slice(-4)}`
                         : 'Desconocido';
 
-                    // Logo custom (comunidad)
                     const customLogo = getCustomLogoURI(tx.tokenAddress);
 
-                    // Monto en columna derecha
                     const isSwap = tx.type === 'swap' && tx.transfers?.length >= 2;
                     const incoming = isSwap
                       ? tx.transfers.find((t) => t.direction === 'in')
@@ -354,7 +347,6 @@ export default function Activities() {
                         onClick={() => setSelectedTx(tx)}
                         className="w-full bg-gray-900 hover:bg-gray-800 border border-white/5 rounded-2xl p-3 flex items-center justify-between transition-colors text-left"
                       >
-                        {/* IZQUIERDA: TxIcon (logo + burbuja) */}
                         <div className="flex items-center space-x-3 min-w-0 flex-1">
                           <TxIcon
                             tokenAddress={tx.tokenAddress}
@@ -380,18 +372,20 @@ export default function Activities() {
                           </div>
                         </div>
 
-                        {/* DERECHA: monto + estado */}
                         <div className="text-right shrink-0 ml-2">
                           {isSwap ? (
                             <>
                               {incoming && (
                                 <p className="font-bold text-sm text-green-400 whitespace-nowrap">
-                                  +{incoming.amount} {incoming.symbol}
+                                  {/* ← FIX: signo condicional (evita "+<0.0000...") */}
+                                  {getAmountSign(incoming.amount, 'in')}
+                                  {incoming.amount} {incoming.symbol}
                                 </p>
                               )}
                               {outgoing && (
                                 <p className="font-bold text-xs text-white whitespace-nowrap">
-                                  -{outgoing.amount} {outgoing.symbol}
+                                  {getAmountSign(outgoing.amount, 'out')}
+                                  {outgoing.amount} {outgoing.symbol}
                                 </p>
                               )}
                             </>
@@ -400,6 +394,7 @@ export default function Activities() {
                               Acceso permitido
                             </p>
                           ) : (
+                            /* ← FIX CRÍTICO: signo condicional (evita "-0 ETH") */
                             <p
                               className={`font-bold text-sm whitespace-nowrap ${
                                 tx.direction === 'in'
@@ -409,11 +404,7 @@ export default function Activities() {
                                     : 'text-white'
                               }`}
                             >
-                              {tx.direction === 'out'
-                                ? '-'
-                                : tx.direction === 'in'
-                                  ? '+'
-                                  : '±'}
+                              {getAmountSign(tx.amount, tx.direction)}
                               {tx.amount} {tx.symbol}
                             </p>
                           )}
@@ -428,7 +419,6 @@ export default function Activities() {
               </div>
             ))}
 
-            {/* PAGINACIÓN */}
             {nextPage && (
               <div className="pt-4 pb-8 flex justify-center">
                 <button
@@ -447,7 +437,6 @@ export default function Activities() {
         )}
       </main>
 
-      {/* MODALES */}
       <FilterModal
         isOpen={showFilterModal}
         onClose={() => setShowFilterModal(false)}
