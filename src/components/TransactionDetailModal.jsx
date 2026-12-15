@@ -16,7 +16,7 @@ import TokenIcon from './TokenIcon.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — Modal de Detalles de Transacción (v4 — fix "-0 ETH")
+ *  TUXAWALLET — Modal de Detalles de Transacción (v5 — signo `<` + counterparty)
  * ============================================================================
  *  Archivo:   src/components/TransactionDetailModal.jsx
  *  Propósito: Mostrar la tx normalizada con jerarquía clara:
@@ -27,23 +27,22 @@ import TokenIcon from './TokenIcon.jsx';
  *    4) DATOS TÉCNICOS→ bloque, confirmaciones, gas, nonce, hash (con copy)
  *    + BOTÓN inferior "Ver en el Explorador"
  *
- *  CAMBIOS v4 (fix cosmético):
- *    - FIX: cuando el monto es "0" (tx fallida sin transferencias o
- *      interacción que no movió valor), ya NO se muestra el signo "-"/"+"
- *      delante. Antes: "-0 ETH" (se veía raro). Ahora: "0 ETH". ✅
- *    - El signo se muestra solo si hay monto real (>0). "<0.0001" SÍ lleva
- *      signo (no es 0, es un monto ínfimo).
+ *  CAMBIOS v5 (pulido UX):
+ *    - Signo del monto: usa helper `getAmountSign` (sin signo si es "0" o
+ *      si empieza con "<"). Evita "-0 ETH" y "-<0.00000001 NEAR".
+ *    - De/Para usan `counterpartyFrom`/`counterpartyTo` (fallback a
+ *      tx.from/tx.to si es tx vieja en caché sin los campos nuevos).
+ *      Esto arregla el bug semántico: en ERC-20 el destinatario real está
+ *      en transfers[0].to, no en tx.to (que es el contrato del token).
  *
- *  CAMBIOS v3 (feedback previo):
- *    - Tipo semántico. Filas Contrato del Token. Lookup libreta en De/Para.
- *    - Eliminada la fila "method".
+ *  CAMBIOS v4: sin signo cuando amount === "0".
+ *  CAMBIOS v3: tipo semántico, fila Contrato, lookup libreta en De/Para.
  *
  *  CONFIRMACIONES:
  *    - getBlockNumber() al abrir el modal (caché global 30s).
  *
  *  SEGURIDAD:
  *    - Copy buttons usan navigator.clipboard.writeText con feedback visual.
- *    - Solo lectura. No ejecuta ni evalúa campos de la respuesta.
  * ============================================================================
  */
 
@@ -80,6 +79,21 @@ const gweiFromWei = (weiStr) => {
     return '0';
   }
 };
+
+/**
+ * ← NUEVO: devuelve el signo correcto para el monto.
+ *   - Sin signo si es "0" o si empieza con "<" (evita "-0" y "-<0.0000...").
+ *   - "-" out / "+" in / "±" self.
+ */
+function getAmountSign(amount, direction) {
+  if (!amount) return '';
+  if (amount === '0') return '';
+  if (amount.startsWith('<')) return '';
+  if (direction === 'out') return '-';
+  if (direction === 'in') return '+';
+  if (direction === 'self') return '±';
+  return '';
+}
 
 function getTypeLabel(tx) {
   switch (tx.type) {
@@ -196,25 +210,18 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
   const tokenSymbol = tx.symbol || 'ETH';
   const tokenAddress = tx.tokenAddress || null;
 
+  // ← CAMBIO v5: usar counterparty real (fallback a tx.from/tx.to para caché vieja)
+  const displayFrom = tx.counterpartyFrom || tx.from;
+  const displayTo = tx.counterpartyTo || tx.to;
+
   const fromIsUser = tx.isSender;
   const toIsUser = !tx.isSender;
-  const fromContact = findContactLabel(tx.from, contacts);
-  const toContact = findContactLabel(tx.to, contacts);
-  const showFromCopy = !fromIsUser && !!tx.from;
-  const showToCopy = !toIsUser && !!tx.to;
+  const fromContact = findContactLabel(displayFrom, contacts);
+  const toContact = findContactLabel(displayTo, contacts);
+  const showFromCopy = !fromIsUser && !!displayFrom;
+  const showToCopy = !toIsUser && !!displayTo;
 
-  // ← FIX v4: preparar el "monto con signo" solo si hay monto real.
-  //   - amount === "0" → sin signo (evita "-0 ETH" en tx fallidas sin value).
-  //   - "<0.0001" SÍ lleva signo (es un valor ínfimo, no cero).
   const amountRaw = tx.amount ?? '0';
-  const amountIsZero = amountRaw === '0';
-  const amountSign = amountIsZero
-    ? ''
-    : tx.direction === 'out'
-      ? '-'
-      : tx.direction === 'in'
-        ? '+'
-        : '±';
 
   return (
     <div
@@ -227,7 +234,6 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
       >
         <div className="w-12 h-1.5 bg-gray-700 rounded-full mx-auto mb-6 md:hidden"></div>
 
-        {/* HEADER */}
         <div className="flex justify-between items-center mb-6">
           <h2 className="text-xl font-bold">Detalles</h2>
           <button
@@ -251,7 +257,9 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
                 .slice(0, 1)
                 .map((t, i) => (
                   <p key={`in-${i}`} className="text-2xl font-bold text-green-400">
-                    +{t.amount} {t.symbol}
+                    {/* ← FIX: signo condicional (evita "+<0.0000...") */}
+                    {getAmountSign(t.amount, 'in')}
+                    {t.amount} {t.symbol}
                   </p>
                 ))}
               {tx.transfers
@@ -259,16 +267,17 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
                 .slice(0, 1)
                 .map((t, i) => (
                   <p key={`out-${i}`} className="text-lg font-bold text-white">
-                    -{t.amount} {t.symbol}
+                    {getAmountSign(t.amount, 'out')}
+                    {t.amount} {t.symbol}
                   </p>
                 ))}
             </div>
           ) : tx.type === 'approve' ? (
             <p className="text-2xl font-bold text-yellow-400">Acceso permitido</p>
           ) : (
-            /* ← FIX v4: sin signo cuando amount === "0" */
+            /* ← FIX v5: helper getAmountSign (sin signo si "0" o "<") */
             <p className="text-3xl font-bold">
-              {amountSign}
+              {getAmountSign(amountRaw, tx.direction)}
               {amountRaw} {tokenSymbol}
             </p>
           )}
@@ -323,37 +332,39 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
             </div>
           )}
 
+          {/* ← CAMBIO v5: usar displayFrom (counterpartyFrom || tx.from) */}
           <div className="flex justify-between items-start">
             <span className="text-gray-500 mt-0.5">De</span>
             <div className="flex items-start space-x-1 text-right">
               <div>
                 <p className="font-medium text-gray-200">
-                  {fromIsUser ? 'Tú' : fromContact || truncate(tx.from)}
+                  {fromIsUser ? 'Tú' : fromContact || truncate(displayFrom)}
                 </p>
-                {!fromIsUser && fromContact && tx.from && (
+                {!fromIsUser && fromContact && displayFrom && (
                   <p className="text-[10px] font-mono text-gray-500 mt-0.5">
-                    {truncate(tx.from)}
+                    {truncate(displayFrom)}
                   </p>
                 )}
               </div>
-              {showFromCopy && <CopyBtn text={tx.from} id="from" />}
+              {showFromCopy && <CopyBtn text={displayFrom} id="from" />}
             </div>
           </div>
 
+          {/* ← CAMBIO v5: usar displayTo (counterpartyTo || tx.to) */}
           <div className="flex justify-between items-start">
             <span className="text-gray-500 mt-0.5">Para</span>
             <div className="flex items-start space-x-1 text-right">
               <div>
                 <p className="font-medium text-gray-200">
-                  {toIsUser ? 'Tú' : toContact || truncate(tx.to)}
+                  {toIsUser ? 'Tú' : toContact || truncate(displayTo)}
                 </p>
-                {!toIsUser && toContact && tx.to && (
+                {!toIsUser && toContact && displayTo && (
                   <p className="text-[10px] font-mono text-gray-500 mt-0.5">
-                    {truncate(tx.to)}
+                    {truncate(displayTo)}
                   </p>
                 )}
               </div>
-              {showToCopy && <CopyBtn text={tx.to} id="to" />}
+              {showToCopy && <CopyBtn text={displayTo} id="to" />}
             </div>
           </div>
         </div>
@@ -423,7 +434,6 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
           </div>
         </div>
 
-        {/* BOTÓN AL EXPLORADOR */}
         <a
           href={`${TUXACHAIN_EXPLORER_URL}/tx/${tx.hash}`}
           target="_blank"
@@ -436,4 +446,4 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
       </div>
     </div>
   );
-    }
+}
