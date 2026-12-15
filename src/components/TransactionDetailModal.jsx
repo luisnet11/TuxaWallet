@@ -11,33 +11,39 @@ import {
 import { formatEther } from 'viem';
 import { TUXACHAIN_EXPLORER_URL } from '../services/tuxachain.config.js';
 import { getTuxaPublicClient } from '../services/viemClient.js';
+import { useAddressBookStore } from '../store/useAddressBookStore.js';
 import TokenIcon from './TokenIcon.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — Modal de Detalles de Transacción (v2 — 4 bloques)
+ *  TUXAWALLET — Modal de Detalles de Transacción (v3 — pulido UX)
  * ============================================================================
  *  Archivo:   src/components/TransactionDetailModal.jsx
  *  Propósito: Mostrar la tx normalizada con jerarquía clara:
  *
  *    1) CABECERA      → estado + monto principal del token movido (NO gas)
- *    2) RESUMEN       → tipo + token + monto exacto + from/to (con copy)
- *    3) COSTO DE RED  → gasUsed * gasPrice explícito (separado del monto)
+ *    2) RESUMEN       → tipo semántico + token + contrato + monto + De/Para
+ *    3) COSTO DE RED  → gasUsed * gasPrice explícito
  *    4) DATOS TÉCNICOS→ bloque, confirmaciones, gas, nonce, hash (con copy)
  *    + BOTÓN inferior "Ver en el Explorador"
  *
+ *  CAMBIOS v3 (feedback del Director + Gemini):
+ *    - "Tipo" usa label semántico (Enviar Token (ERC-20), no "Transfer").
+ *    - Eliminada la fila "method" (el label semántico ya informa).
+ *    - Nueva fila "Contrato del Token" (solo ERC-20 / bridge / NFT).
+ *    - "De" y "Para" hacen lookup en la libreta de direcciones: si la
+ *      dirección existe, muestra el NOMBRE del contacto (con la dirección
+ *      truncada en pequeña debajo). Si no, muestra la dirección truncada.
+ *
  *  CONFIRMACIONES:
- *    - Al abrir el modal llamamos getBlockNumber() una vez (cache 30s global)
- *      para calcular `confirmaciones = currentBlock - tx.blockNumber`.
- *    - Si tx.blockNumber es null o no hay red, mostramos "—".
+ *    - getBlockNumber() al abrir el modal (caché global 30s).
  *
  *  SEGURIDAD:
  *    - Copy buttons usan navigator.clipboard.writeText con feedback visual.
- *    - Todo texto en español.
+ *    - Solo lectura. No ejecuta ni evalúa campos de la respuesta.
  * ============================================================================
  */
 
-// Cache global de número de bloque (30s). Evita N llamadas al abrir varios modales.
 const blockNumCache = { value: null, ts: 0 };
 const BLOCK_CACHE_TTL = 30_000;
 
@@ -72,9 +78,43 @@ const gweiFromWei = (weiStr) => {
   }
 };
 
+/**
+ * Mapea el `type` semántico (generado por transactionClassifier) a un label
+ * legible para la fila "Tipo" del modal. Consistente con el título de la lista.
+ */
+function getTypeLabel(tx) {
+  switch (tx.type) {
+    case 'token_send':    return 'Enviar Token (ERC-20)';
+    case 'token_receive': return 'Recibir Token (ERC-20)';
+    case 'send':          return 'Enviar (Nativo)';
+    case 'receive':       return 'Recibir (Nativo)';
+    case 'swap':          return 'Swap';
+    case 'bridge':        return 'Bridge';
+    case 'approve':       return 'Approve';
+    case 'contract':      return 'Interacción con contrato';
+    case 'nft':           return 'Transferencia NFT';
+    case 'unknown':       return 'Interacción';
+    default:              return 'Interacción';
+  }
+}
+
+/**
+ * Busca el label de un contacto en la libreta por dirección.
+ * @returns {string|null} label o null si no hay contacto
+ */
+function findContactLabel(address, contacts) {
+  if (!address || !Array.isArray(contacts)) return null;
+  const lower = address.toLowerCase();
+  const c = contacts.find((x) => (x.address || '').toLowerCase() === lower);
+  return c?.label || null;
+}
+
 export default function TransactionDetailModal({ isOpen, onClose, tx }) {
   const [copied, setCopied] = useState(null);
   const [currentBlock, setCurrentBlock] = useState(null);
+
+  // ← NUEVO: libreta de contactos para lookup en De/Para
+  const { contacts } = useAddressBookStore();
 
   useEffect(() => {
     if (!isOpen) return;
@@ -90,7 +130,6 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
   if (!isOpen || !tx) return null;
 
   const isSuccess = tx.status === 'ok';
-  // Confirmaciones reales: si tenemos currentBlock y blockNumber
   const realConfirmations =
     tx.blockNumber !== null && currentBlock !== null
       ? Math.max(0, currentBlock - Number(tx.blockNumber))
@@ -114,9 +153,8 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
 
   const StatusIcon = !isSuccess ? XCircle : isPending ? Clock : CheckCircle2;
 
-  // Monto principal (token movido, NUNCA gas)
-  // Para swap: mostramos 2 líneas
-  const isSwap = tx.type === 'swap' && Array.isArray(tx.transfers) && tx.transfers.length >= 2;
+  const isSwap =
+    tx.type === 'swap' && Array.isArray(tx.transfers) && tx.transfers.length >= 2;
 
   // Costo de red
   const gasUsed = BigInt(tx.gasUsed || '0');
@@ -153,14 +191,26 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
       className="p-1 text-gray-500 hover:text-purple-400 transition-colors"
       aria-label="Copiar"
     >
-      {copied === id ? <Check size={14} className="text-green-400" /> : <Copy size={14} />}
+      {copied === id ? (
+        <Check size={14} className="text-green-400" />
+      ) : (
+        <Copy size={14} />
+      )}
     </button>
   );
 
-  // Determinar logo/symbol para el bloque Resumen
   const tokenSymbol = tx.symbol || 'ETH';
   const tokenAddress = tx.tokenAddress || null;
-  const tokenDecimals = tx.decimals ?? 18;
+
+  // ← NUEVO: preparar "De" y "Para" con lookup en libreta
+  // isSender=true  → user es emisor → "De: Tú", "Para: <destinatario>"
+  // isSender=false → user es receptor → "De: <remitente>", "Para: Tú"
+  const fromIsUser = tx.isSender;
+  const toIsUser = !tx.isSender;
+  const fromContact = findContactLabel(tx.from, contacts);
+  const toContact = findContactLabel(tx.to, contacts);
+  const showFromCopy = !fromIsUser && !!tx.from;
+  const showToCopy = !toIsUser && !!tx.to;
 
   return (
     <div
@@ -184,9 +234,7 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
           </button>
         </div>
 
-        {/* ─────────────────────────────────────────────────────────── */}
-        {/* BLOQUE 1 — CABECERA: estado + monto principal (NO gas)    */}
-        {/* ─────────────────────────────────────────────────────────── */}
+        {/* BLOQUE 1 — CABECERA */}
         <div className="text-center mb-6">
           <div className="flex justify-center mb-3">
             <StatusIcon size={44} className={statusColor} />
@@ -223,20 +271,16 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
           <p className={`text-sm font-bold mt-1 ${statusColor}`}>{statusLabel}</p>
         </div>
 
-        {/* ─────────────────────────────────────────────────────────── */}
-        {/* BLOQUE 2 — RESUMEN                                        */}
-        {/* ─────────────────────────────────────────────────────────── */}
+        {/* BLOQUE 2 — RESUMEN */}
         <div className="bg-gray-950 rounded-2xl p-4 border border-white/5 space-y-3 mb-4 text-sm">
           <p className="text-gray-400 font-bold uppercase tracking-wider text-xs">
             Resumen
           </p>
 
-          {/* Tipo */}
+          {/* ← CAMBIO: Tipo semántico (Enviar Token (ERC-20), no "Transfer") */}
           <div className="flex justify-between items-center">
             <span className="text-gray-500">Tipo</span>
-            <span className="font-bold text-gray-200 capitalize">
-              {tx.method || tx.type}
-            </span>
+            <span className="font-bold text-gray-200">{getTypeLabel(tx)}</span>
           </div>
 
           {/* Token (logo + name + symbol) */}
@@ -255,7 +299,7 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
             </div>
           ) : null}
 
-          {/* Monto exacto (redondeado) */}
+          {/* Monto exacto */}
           {!isSwap && tx.type !== 'approve' && (
             <div className="flex justify-between items-center">
               <span className="text-gray-500">Monto</span>
@@ -265,32 +309,59 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
             </div>
           )}
 
-          {/* De */}
-          <div className="flex justify-between items-center">
-            <span className="text-gray-500">De</span>
-            <div className="flex items-center space-x-1">
-              <span className="font-mono text-gray-300">
-                {tx.isSender ? 'Tú' : truncate(tx.from)}
-              </span>
-              {!tx.isSender && tx.from && <CopyBtn text={tx.from} id="from" />}
+          {/* ← NUEVO: Contrato del Token (solo si existe tokenAddress) */}
+          {tokenAddress && (
+            <div className="flex justify-between items-center">
+              <span className="text-gray-500">Contrato</span>
+              <div className="flex items-center space-x-1">
+                <span className="font-mono text-gray-300 text-xs">
+                  {truncate(tokenAddress)}
+                </span>
+                <CopyBtn text={tokenAddress} id="contract" />
+              </div>
+            </div>
+          )}
+
+          {/* ← CAMBIO: De con lookup en libreta */}
+          <div className="flex justify-between items-start">
+            <span className="text-gray-500 mt-0.5">De</span>
+            <div className="flex items-start space-x-1 text-right">
+              <div>
+                <p className="font-medium text-gray-200">
+                  {fromIsUser
+                    ? 'Tú'
+                    : fromContact || truncate(tx.from)}
+                </p>
+                {!fromIsUser && fromContact && tx.from && (
+                  <p className="text-[10px] font-mono text-gray-500 mt-0.5">
+                    {truncate(tx.from)}
+                  </p>
+                )}
+              </div>
+              {showFromCopy && <CopyBtn text={tx.from} id="from" />}
             </div>
           </div>
 
-          {/* Para */}
-          <div className="flex justify-between items-center">
-            <span className="text-gray-500">Para</span>
-            <div className="flex items-center space-x-1">
-              <span className="font-mono text-gray-300">
-                {tx.isSender ? truncate(tx.to) : 'Tú'}
-              </span>
-              {tx.isSender && tx.to && <CopyBtn text={tx.to} id="to" />}
+          {/* ← CAMBIO: Para con lookup en libreta */}
+          <div className="flex justify-between items-start">
+            <span className="text-gray-500 mt-0.5">Para</span>
+            <div className="flex items-start space-x-1 text-right">
+              <div>
+                <p className="font-medium text-gray-200">
+                  {toIsUser ? 'Tú' : toContact || truncate(tx.to)}
+                </p>
+                {!toIsUser && toContact && tx.to && (
+                  <p className="text-[10px] font-mono text-gray-500 mt-0.5">
+                    {truncate(tx.to)}
+                  </p>
+                )}
+              </div>
+              {showToCopy && <CopyBtn text={tx.to} id="to" />}
             </div>
           </div>
         </div>
 
-        {/* ─────────────────────────────────────────────────────────── */}
-        {/* BLOQUE 3 — COSTO DE RED (separado visualmente del monto)  */}
-        {/* ─────────────────────────────────────────────────────────── */}
+        {/* BLOQUE 3 — COSTO DE RED */}
         <div className="bg-gray-950 rounded-2xl p-4 border border-white/5 space-y-3 mb-4 text-sm">
           <p className="text-gray-400 font-bold uppercase tracking-wider text-xs">
             Costo de Red
@@ -309,9 +380,7 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
           </div>
         </div>
 
-        {/* ─────────────────────────────────────────────────────────── */}
-        {/* BLOQUE 4 — DATOS TÉCNICOS                                 */}
-        {/* ─────────────────────────────────────────────────────────── */}
+        {/* BLOQUE 4 — DATOS TÉCNICOS */}
         <div className="bg-gray-950 rounded-2xl p-4 border border-white/5 space-y-2.5 mb-6 text-xs">
           <p className="text-gray-400 font-bold uppercase tracking-wider">
             Datos Técnicos
@@ -349,7 +418,9 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
           <div className="flex justify-between items-center">
             <span className="text-gray-500">Hash</span>
             <div className="flex items-center space-x-1">
-              <span className="font-mono text-gray-300">{truncate(tx.hash)}</span>
+              <span className="font-mono text-gray-300">
+                {truncate(tx.hash)}
+              </span>
               <CopyBtn text={tx.hash} id="hash" />
             </div>
           </div>
@@ -368,4 +439,4 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
       </div>
     </div>
   );
-    }
+                    }
