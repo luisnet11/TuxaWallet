@@ -17,30 +17,24 @@ import TokenIcon from '../../components/TokenIcon.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — Importar Token (v2 — SVG upload seguro)
+ *  TUXAWALLET — Importar Token (v3 — fix picker Android + SVG Illustrator)
  * ============================================================================
- *  Archivo:   src/pages/ImportToken/ImportToken.jsx
- *  Propósito: Importar tokens oficiales (fetch desde GitHub) o personalizados
- *             (por dirección de contrato).
+ *  CAMBIOS v3 (fix post-Tier1):
+ *    - `accept="*/*"` en el input file. Motivo: los gestores Android no
+ *      registran `.svg` como `image/svg+xml`, el picker no muestra archivos.
+ *      Con `*/*` se muestran todos y validamos en JS.
+ *    - handleLogoFileChange lee ArrayBuffer para pasar `firstBytes` al
+ *      sanitizer → detección de binarios (PNG/JPEG renombrados a .svg).
+ *    - `filteredOfficial` reforzado: `String(t.name ?? '').toLowerCase()`
+ *      para no crashear si algún día algún token trae `null` en un campo.
  *
  *  CAMBIOS v2 (Tier 1 — seguridad):
- *    - REEMPLAZADO input de URL del logo por input de archivo .svg.
- *    - El archivo se lee como texto, se sanitiza (svgSanitizer.js) y se
- *      convierte a data URI base64 que se guarda en logoURI (mismo campo).
- *    - ZERO carga de logos desde URLs externas arbitrarias → elimina riesgo
- *      de tracking/XSS/phishing visual desde logos custom.
- *    - La CSP permite solo `img-src data:` para logos → coherencia total.
- *    - Preview inmediato del logo subido. Si se rechaza, error claro.
- *
- *  El campo `logoURI` en `useWalletStore.trackedTokens` sigue siendo el
- *  mismo (string). Ahora contendrá data URI en vez de URL https://. Ningún
- *  cambio en TokenIcon ni logo.service ni useWalletStore.
+ *    - SVG upload en vez de URL. data URI base64 en `logoURI`.
  * ============================================================================
  */
 
 const TOKEN_LIST_URL = 'https://raw.githubusercontent.com/luisnet11/TuxaWallet/main/tokenlist.json';
-
-const MAX_SVG_FILE_BYTES = 100 * 1024; // 100 KB (rechazo temprano antes de leer)
+const MAX_SVG_FILE_BYTES = 100 * 1024; // 100 KB
 
 export default function ImportToken() {
   const navigate = useNavigate();
@@ -58,7 +52,6 @@ export default function ImportToken() {
   const [customTokenData, setCustomTokenData] = useState(null);
   const [customError, setCustomError] = useState('');
 
-  // ← CAMBIO v2: estado de logo ahora es data URI (no URL)
   const [customLogoDataUri, setCustomLogoDataUri] = useState(null);
   const [logoError, setLogoError] = useState('');
   const fileInputRef = useRef(null);
@@ -82,14 +75,17 @@ export default function ImportToken() {
     fetchList();
   }, [activeTab]);
 
+  // ← CAMBIO v3: defensivo ante null en cualquier campo
   const filteredOfficial = useMemo(() => {
     const term = searchTerm.toLowerCase();
-    return officialTokens.filter(
-      (t) =>
-        t.name.toLowerCase().includes(term) ||
-        t.symbol.toLowerCase().includes(term) ||
-        t.address.toLowerCase().includes(term)
-    );
+    return officialTokens.filter((t) => {
+      const name = String(t?.name ?? '').toLowerCase();
+      const symbol = String(t?.symbol ?? '').toLowerCase();
+      const address = String(t?.address ?? '').toLowerCase();
+      return (
+        name.includes(term) || symbol.includes(term) || address.includes(term)
+      );
+    });
   }, [officialTokens, searchTerm]);
 
   const fetchCustomToken = async (addr) => {
@@ -128,7 +124,7 @@ export default function ImportToken() {
     if (isAddress(val)) fetchCustomToken(val);
   };
 
-  // ← NUEVO v2: manejo de archivo SVG
+  // ← CAMBIO v3: lectura binaria + sanitizer con firstBytes
   const handleLogoFileChange = async (e) => {
     setLogoError('');
     setCustomLogoDataUri(null);
@@ -136,7 +132,7 @@ export default function ImportToken() {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    // Validación temprana de tipo/tamaño
+    // Validación temprana de extensión
     if (!file.name.toLowerCase().endsWith('.svg') && file.type !== 'image/svg+xml') {
       setLogoError('Solo se admiten archivos .svg.');
       return;
@@ -147,8 +143,12 @@ export default function ImportToken() {
     }
 
     try {
-      const svgText = await file.text();
-      const result = sanitizeSvg(svgText);
+      // Leer como ArrayBuffer para inspeccionar bytes y decodificar texto
+      const arrayBuffer = await file.arrayBuffer();
+      const firstBytes = new Uint8Array(arrayBuffer.slice(0, 16));
+      const svgText = new TextDecoder('utf-8').decode(arrayBuffer);
+
+      const result = sanitizeSvg(svgText, firstBytes);
       if (!result.ok) {
         setLogoError(result.error);
         return;
@@ -179,7 +179,7 @@ export default function ImportToken() {
     try {
       addTrackedToken({
         ...customTokenData,
-        logoURI: customLogoDataUri || null, // ← data URI (o null)
+        logoURI: customLogoDataUri || null,
       });
       navigate('/assets');
     } catch (err) {
@@ -400,7 +400,6 @@ export default function ImportToken() {
                     </div>
                   </div>
 
-                  {/* ← NUEVO v2: input de archivo SVG (reemplaza URL) */}
                   <div>
                     <label className="text-xs text-gray-400 mb-1 block">
                       Logo del Token (Opcional — archivo .svg)
@@ -412,10 +411,11 @@ export default function ImportToken() {
                         <p className="text-xs text-gray-400 mb-2">
                           Sube un logo en formato .svg (máx. 100 KB)
                         </p>
+                        {/* ← CAMBIO v3: accept="*/*" para Android picker */}
                         <input
                           ref={fileInputRef}
                           type="file"
-                          accept=".svg,image/svg+xml"
+                          accept="*/*"
                           onChange={handleLogoFileChange}
                           className="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-purple-600/20 file:text-purple-400 hover:file:bg-purple-600/40 cursor-pointer"
                         />
@@ -474,4 +474,4 @@ export default function ImportToken() {
       </main>
     </div>
   );
-}
+  }
