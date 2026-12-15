@@ -2,14 +2,29 @@ import { useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useWalletStore } from '../store/useWalletStore.js';
 
+/**
+ * ============================================================================
+ *  TUXAWALLET — useAutoLock (v2 — + pagehide para iOS/mobile)
+ * ============================================================================
+ *  CAMBIOS v2 (Tier 1 — seguridad):
+ *    - AÑADIDO evento `pagehide`. Motivo: iOS Safari (especialmente PWA)
+ *      tiene comportamientos que `visibilitychange` no cubre en todos los
+ *      casos (apps en background, bfcache). `pagehide` cierra el gap.
+ *    - Sigue escuchando: activity events + visibilitychange (ya presentes).
+ *
+ *  Comportamiento: cuando el usuario deja la app por más del timeout,
+ *  al volver → lock inmediato. Si vuelve antes → reset del timer.
+ * ============================================================================
+ */
+
 export default function useAutoLock(timeoutMinutes = 5) {
   const navigate = useNavigate();
   const location = useLocation();
-  const isUnlocked = useWalletStore(state => state.isUnlocked);
-  const lockWallet = useWalletStore(state => state.lockWallet);
-  
+  const isUnlocked = useWalletStore((state) => state.isUnlocked);
+  const lockWallet = useWalletStore((state) => state.lockWallet);
+
   const timerRef = useRef(null);
-  const hiddenTimeRef = useRef(null); // Guarda el timestamp cuando la app pasa a segundo plano
+  const hiddenTimeRef = useRef(null);
 
   useEffect(() => {
     if (!isUnlocked) return;
@@ -17,7 +32,10 @@ export default function useAutoLock(timeoutMinutes = 5) {
     const timeoutMs = timeoutMinutes * 60 * 1000;
 
     const handleLock = () => {
-      sessionStorage.setItem('postUnlockRedirect', location.pathname + location.search);
+      sessionStorage.setItem(
+        'postUnlockRedirect',
+        location.pathname + location.search
+      );
       lockWallet();
       navigate('/unlock');
     };
@@ -29,7 +47,7 @@ export default function useAutoLock(timeoutMinutes = 5) {
 
     resetTimer();
 
-    // 1. Eventos de actividad del usuario
+    // 1) Activity events
     const events = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll'];
     let lastReset = 0;
     const handleActivity = () => {
@@ -39,37 +57,45 @@ export default function useAutoLock(timeoutMinutes = 5) {
         resetTimer();
       }
     };
-    events.forEach(event => window.addEventListener(event, handleActivity));
+    events.forEach((event) => window.addEventListener(event, handleActivity));
 
-    // 2. MANEJO DE SEGUNDO PLANO / BLOQUEO DE TELÉFONO (Page Visibility API)
+    // 2) Visibility change (tab switch, minimize, mobile background)
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
-        // El teléfono se bloqueó o la app pasó a segundo plano
         hiddenTimeRef.current = Date.now();
       } else if (document.visibilityState === 'visible') {
-        // El usuario volvió a abrir la app
         if (hiddenTimeRef.current) {
           const timeAway = Date.now() - hiddenTimeRef.current;
-          
-          // Si el tiempo fuera de la app supera el límite, bloqueamos inmediatamente
           if (timeAway >= timeoutMs) {
             handleLock();
           } else {
-            // Si no superó el límite, reiniciamos el temporizador
             resetTimer();
           }
-          hiddenTimeRef.current = null; // Limpiamos la referencia
+          hiddenTimeRef.current = null;
         }
       }
     };
-
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
-    // Limpieza de eventos al desmontar
+    // ← NUEVO v2: pagehide (iOS Safari + bfcache)
+    // Cuando el navegador va a "congelar" o descargar la página (pagehide),
+    // guardamos el timestamp. Al volver (pageshow implícito vía re-render),
+    // el visibilitychange manejará el reset/lock. `pagehide` refuerza el
+    // timestamp para casos donde visibilitychange no dispare primero.
+    const handlePageHide = () => {
+      if (!hiddenTimeRef.current) {
+        hiddenTimeRef.current = Date.now();
+      }
+    };
+    window.addEventListener('pagehide', handlePageHide);
+
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
-      events.forEach(event => window.removeEventListener(event, handleActivity));
+      events.forEach((event) =>
+        window.removeEventListener(event, handleActivity)
+      );
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
     };
   }, [isUnlocked, timeoutMinutes, lockWallet, navigate, location]);
-}
+          }
