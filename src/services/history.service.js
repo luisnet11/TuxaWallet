@@ -1,42 +1,34 @@
 /**
  * ============================================================================
- *  TUXAWALLET — Historial de Transacciones (v2.2)
+ *  TUXAWALLET — Historial de Transacciones (v2.3)
  * ============================================================================
  *  Archivo:   src/services/history.service.js
  *  Propósito: Descargar /transactions Y /token-transfers de Blockscout v2
  *             en paralelo, cruzar por hash, normalizar y devolver un array
  *             canónico que la UI consume sin más trabajo.
  *
- *  CAMBIOS v2.2 (pulido UX):
- *    - formatAmount hace trim de ceros innecesarios:
- *        "0.1000" → "0.1"
- *        "1.0000" → "1"
- *        "1.2140" → "1.214"
- *      Ahora consistente con formatNativeEth (que ya lo hacía).
- *      El caso borde "<0.0001" se conserva intacto.
+ *  CAMBIOS v2.3 (decimales adaptativos + counterparty real):
+ *    - formatAmount: hasta 8 decimales significativos. Si hay más ocultos
+ *      añade `…`. Si es ínfimo (<0.00000001) → "<0.00000001".
+ *      Ejemplos: 0.1 → "0.1", 1.0000 → "1", 0.00005 → "0.00005",
+ *                0.123456789... → "0.12345678…", 0.000000001 → "<0.00000001".
+ *    - formatNativeEth: delega a formatAmount (18 dec) — consistencia total.
+ *    - NUEVO: campos `counterpartyFrom` y `counterpartyTo` en la tx normalizada.
+ *      Para P2P ERC-20 (token_send/token_receive) y NFT: se calculan desde
+ *      `transfers[0].from/.to` (destinatario real), NO desde tx.from/tx.to
+ *      (que son del contrato del token). Para el resto (bridge, swap, approve,
+ *      contract, native send/receive): counterparty = tx.from / tx.to.
  *
- *  CAMBIOS v2.1 (fix 422):
- *    - ELIMINADO el query param `?t=Date.now()`. Blockscout v2 rechaza
- *      parámetros desconocidos con HTTP 422.
- *
- *  CAMBIOS v2 (Etapa 1):
- *    - Cruce tx + token-transfers por hash → arregla el bug de "-0.0000 ETH".
- *    - Objeto normalizado: category, direction, transfers[], tokenAddress...
- *    - Modo degradado: si /token-transfers falla, seguimos con /transactions.
- *    - Paginación cruzada con params independientes por endpoint.
+ *  CAMBIOS v2.2 (trim de ceros): formatAmount trimea ceros sobrantes.
+ *  CAMBIOS v2.1 (fix 422): eliminado ?t=Date.now().
+ *  CAMBIOS v2 (Etapa 1): cruce tx+transfers, degraded, paginación cruzada.
  *
  *  SEGURIDAD:
- *    - NO exponemos `token.icon_url` de Blockscout (URL arbitraria del
- *      creador del token → XSS/tracking). Logos de comunidad SOLO desde
- *      `useWalletStore.trackedTokens[].logoURI`.
- *
- *  TODO Fase 2:
- *    - Migrar lookup de `TOKEN_MAP` y logos a `registry/tokens.json`
- *      vía jsDelivr. `TOKEN_MAP` como bootstrap offline.
+ *    - NO exponemos `token.icon_url` de Blockscout (URL arbitraria).
+ *    - Logos de comunidad SOLO desde useWalletStore.trackedTokens[].logoURI.
  * ============================================================================
  */
 
-import { formatEther } from 'viem';
 import { classifyTransaction } from './transactionClassifier.js';
 
 const BLOCKSCOUT_API_URL = 'https://0x4e4542e3.explorer.aurora-cloud.dev/api/v2';
@@ -82,10 +74,20 @@ function formatMethodName(method) {
 }
 
 /**
- * Formatea un monto atómico (string BigInt-compatible) con `decimals`.
- * Trunca a 4 decimales de fracción y hace TRIM de ceros sobrantes:
- *   "1.0000" → "1"   |   "0.1000" → "0.1"   |   "1.2140" → "1.214"
- * Si el valor es ínfimo (<0.0001) devuelve "<0.0001". Si es 0 devuelve "0".
+ * ← NUEVO v2.3: formateo adaptativo con hasta 8 decimales significativos.
+ *
+ * Reglas:
+ *   - Cero exacto → "0"
+ *   - Ínfimo (<0.00000001): first 8 decimals all zeros → "<0.00000001"
+ *   - Hasta 8 decimales significativos con trim de ceros finales
+ *   - Si tras 8 hay más significativos → añade "…"
+ *
+ * Ejemplos:
+ *   0.1                  → "0.1"
+ *   1.0000               → "1"
+ *   0.00005              → "0.00005"
+ *   0.123456789012345678 → "0.12345678…"
+ *   0.000000001          → "<0.00000001"
  */
 function formatAmount(rawValue, decimals = 18) {
   if (rawValue === null || rawValue === undefined || rawValue === '') return '0';
@@ -93,40 +95,49 @@ function formatAmount(rawValue, decimals = 18) {
     const dec = Number.isFinite(Number(decimals)) ? Number(decimals) : 18;
     const bigVal = BigInt(rawValue);
     if (bigVal === 0n) return '0';
+
     const divisor = BigInt(10) ** BigInt(dec);
     const whole = bigVal / divisor;
     const remainder = bigVal % divisor;
+
+    // String con exactamente `dec` decimales (padded con ceros)
     const fracFull = remainder.toString().padStart(dec, '0');
-    const frac4 = fracFull.slice(0, 4);
 
-    // Caso ínfimo: hay remainder pero con 4 decimales queda en 0
-    if (whole === 0n && frac4 === '0000') {
+    // Solo primeros 8 (o todos si dec < 8)
+    const frac8 = fracFull.slice(0, 8);
+    const fracTrimmed = frac8.replace(/0+$/, '');
+
+    // ¿Existen decimales significativos más allá de los 8 primeros?
+    const hasMore = fracFull.slice(8).replace(/0+$/, '').length > 0;
+
+    // Ínfimo: whole=0 y primeros 8 decimals todos ceros
+    if (whole === 0n && fracTrimmed === '') {
       if (remainder === 0n) return '0';
-      return '<0.0001';
+      return '<0.00000001';
     }
 
-    // ← CAMBIO v2.2: trim de ceros sobrantes al final
-    const fracTrimmed = frac4.replace(/0+$/, '');
+    const suffix = hasMore ? '…' : '';
+
     if (fracTrimmed === '') {
-      // Monto entero (ej. 1.0000 → "1")
-      return whole.toString();
+      // Monto entero (ej. "1" o "1…" si hay decimales ocultos)
+      return whole.toString() + suffix;
     }
-    return `${whole.toString()}.${fracTrimmed}`;
+    return `${whole.toString()}.${fracTrimmed}${suffix}`;
   } catch {
     return '0';
   }
 }
 
 /**
- * Formatea un valor nativo (wei) con trim de ceros. Consistente con formatAmount.
+ * ← CAMBIO v2.3: formatea wei delegando a formatAmount (18 dec).
+ * Antes: fixed 4 dec vía formatEther + Number. Ahora: adaptativo con la
+ * misma lógica y trim. Consistencia total entre nativo y ERC-20.
  */
 function formatNativeEth(rawValue) {
   try {
-    const ethStr = formatEther(BigInt(rawValue));
-    const num = Number(ethStr);
-    if (num === 0) return '0';
-    if (num < 0.0001) return '<0.0001';
-    return num.toFixed(4).replace(/\.?0+$/, '');
+    const bigVal = BigInt(rawValue);
+    if (bigVal === 0n) return '0';
+    return formatAmount(bigVal.toString(), 18);
   } catch {
     return '0';
   }
@@ -243,6 +254,42 @@ function normalizeTx(tx, transfers, userAddress, degraded) {
     }
   }
 
+  // ────────────────────────────────────────────────────────────────────────
+  // ← NUEVO v2.3: counterparty real
+  // ────────────────────────────────────────────────────────────────────────
+  // Por defecto: counterparty = tx.from / tx.to. Esto es CORRECTO para:
+  //   - Native P2P (send/receive): tx.to es el destinatario real.
+  //   - Bridge: tx.to es el contrato del puente (se quema ahí).
+  //   - Swap: tx.to es el contrato del DEX/pool.
+  //   - Approve: tx.to es el contrato del token.
+  //   - Contract: tx.to es el contrato.
+  //
+  // Pero para P2P ERC-20 (token_send/token_receive) y NFT:
+  //   tx.from = contrato del token (NO el remitente real)
+  //   tx.to   = contrato del token (NO el destinatario real)
+  // Los reales están en transfers[0].from / transfers[0].to.
+  let counterpartyFrom = fromHash;
+  let counterpartyTo = toHash;
+
+  if (
+    (cls.type === 'token_send' ||
+      cls.type === 'token_receive' ||
+      cls.type === 'nft') &&
+    transfersNorm.length > 0
+  ) {
+    const primaryTransfer =
+      transfersNorm.find(
+        (t) =>
+          t.direction === 'out' ||
+          t.direction === 'in' ||
+          t.direction === 'self'
+      ) || transfersNorm[0];
+    if (primaryTransfer) {
+      if (primaryTransfer.from) counterpartyFrom = primaryTransfer.from;
+      if (primaryTransfer.to) counterpartyTo = primaryTransfer.to;
+    }
+  }
+
   const gasUsedStr = tx.gas_used ? BigInt(tx.gas_used).toString() : '0';
   const gasPriceStr = tx.gas_price ? BigInt(tx.gas_price).toString() : '0';
 
@@ -261,6 +308,9 @@ function normalizeTx(tx, transfers, userAddress, degraded) {
     from: fromHash,
     to: toHash,
     isSender,
+    // ← NUEVO: counterparty real (destinatario/remitente según tipo)
+    counterpartyFrom,
+    counterpartyTo,
     amount,
     symbol,
     decimals,
@@ -320,7 +370,8 @@ export async function fetchTransactionHistory(address, nextParams = null) {
       transferPage = transfersRes.value;
     } else {
       degraded = true;
-      degradedReason = transfersRes.reason?.message || 'No se pudieron cargar los token-transfers';
+      degradedReason =
+        transfersRes.reason?.message || 'No se pudieron cargar los token-transfers';
     }
 
     const transfersByHash = new Map();
@@ -362,4 +413,4 @@ export async function fetchTransactionHistory(address, nextParams = null) {
       degradedReason: null,
     };
   }
-                     }
+  }
