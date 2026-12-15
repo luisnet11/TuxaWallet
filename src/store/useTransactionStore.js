@@ -9,12 +9,20 @@ import { persist, createJSONStorage } from 'zustand/middleware';
  *  Propósito: Cachear en localStorage las txs normalizadas por dirección
  *             (últimas 100) para carga rápida y offline.
  *
+ *  CAMBIOS v3 (fix merge + trim visible):
+ *    - FIX CRÍTICO en `addTransactions`: el orden de fusión estaba
+ *      invertido: `[...newTxs, ...currentTxs]`. Al construir el Map,
+ *      los datos VIEJOS sobrescribían a los nuevos (misma key = hash).
+ *      Resultado: aunque `history.service.js` devolviera "0.1 BLES",
+ *      la caché seguía mostrando "0.1000 BLES" del fetch anterior.
+ *      Ahora: `[...currentTxs, ...newTxs]` → el nuevo pisa al viejo. ✅
+ *    - Version bump 2 → 3 con migrate que descarta caché antigua
+ *      (para que este fix se aplique desde el primer fetch tras el deploy).
+ *
  *  CAMBIOS v2 (Etapa 1 — Activities rewrite):
- *    - La forma de cada tx cambió: añade `category`, `direction`, `transfers[]`,
- *      `tokenAddress`, `decimals`, `value`, `rawMethod`, `_degraded`.
- *    - Se hizo bump de versión (1 → 2) con `migrate` que descarta la caché
- *      anterior, evitando que convivan objetos viejos y nuevos (que
- *      romperían la UI nueva al hacer `tx.transfers.find(...)`).
+ *    - Forma de cada tx: añade category, direction, transfers[], tokenAddress,
+ *      decimals, value, rawMethod, _degraded.
+ *    - Version bump 1 → 2 + migrate que descartó caché pre-Etapa-1.
  *
  *  SEGURIDAD:
  *    - NO se persiste mnemonicSession ni llaves privadas.
@@ -33,8 +41,12 @@ export const useTransactionStore = create(
         const key = address.toLowerCase();
         const currentTxs = get().transactions[key] || [];
 
-        // Fusionar y eliminar duplicados por hash
-        const combined = [...newTxs, ...currentTxs];
+        // ← FIX CRÍTICO: orden INVERTIDO respecto a v2.
+        //   - currentTxs PRIMERO (se itera primero → se setea primero)
+        //   - newTxs AL FINAL (se itera después → sobrescribe en el Map)
+        // Con `[...newTxs, ...currentTxs]` (bug) los viejos pisaban a los
+        // nuevos porque Map.set(key, value) sobrescribe en cada iteración.
+        const combined = [...currentTxs, ...newTxs];
         const uniqueMap = new Map();
         combined.forEach((tx) => {
           if (tx && tx.hash) uniqueMap.set(tx.hash, tx);
@@ -66,12 +78,13 @@ export const useTransactionStore = create(
     {
       name: 'tuxawallet-transactions-cache',
       storage: createJSONStorage(() => localStorage),
-      // ← NUEVO: bump de versión por cambio de forma de las txs
-      version: 2,
+      // ← CAMBIO: bump 2 → 3 por el fix del merge.
+      // El migrate descarta caché antigua para que el fix del trim se vea
+      // desde el primer fetch tras el deploy (sin esperar a que se refresque
+      // naturalmente con el botón "Actualizar").
+      version: 3,
       migrate: (persistedState, version) => {
-        // v<2 → caché con forma antigua (sin transfers[], sin category, etc.)
-        // Se descarta: se re-poblará en el siguiente fetch al abrir Actividades.
-        if (version < 2) {
+        if (version < 3) {
           return { transactions: {} };
         }
         return persistedState;
