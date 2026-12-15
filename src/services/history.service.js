@@ -1,11 +1,17 @@
 /**
  * ============================================================================
- *  TUXAWALLET — Historial de Transacciones (v2)
+ *  TUXAWALLET — Historial de Transacciones (v2.1)
  * ============================================================================
  *  Archivo:   src/services/history.service.js
  *  Propósito: Descargar /transactions Y /token-transfers de Blockscout v2
  *             en paralelo, cruzar por hash, normalizar y devolver un array
  *             canónico que la UI consume sin más trabajo.
+ *
+ *  CAMBIOS v2.1 (fix 422):
+ *    - ELIMINADO el query param `?t=Date.now()` que se añadía a TODAS las
+ *      URLs. Blockscout v2 rechaza parámetros desconocidos con HTTP 422.
+ *      El cache-busting ya se hace con la cabecera `Cache-Control` (vía
+ *      `cache: 'no-store'` en fetch). No hace falta query param.
  *
  *  CAMBIOS v2 (Etapa 1):
  *    - Cruce tx + token-transfers por hash → arregla el bug de "-0.0000 ETH".
@@ -40,8 +46,9 @@ const BLOCKSCOUT_API_URL = 'https://0x4e4542e3.explorer.aurora-cloud.dev/api/v2'
 
 function buildUrl(path, params) {
   const url = new URL(`${BLOCKSCOUT_API_URL}${path}`);
-  // Cache-busting: Blockscout agresivo con cacheo → forzamos valor único
-  url.searchParams.set('t', String(Date.now()));
+  // NOTA: NO añadimos `?t=Date.now()`. Blockscout v2 rechaza parámetros de
+  // query desconocidos con HTTP 422. El cache-busting se hace con la cabecera
+  // `Cache-Control` (ver fetchJson → cache: 'no-store').
   if (params && typeof params === 'object') {
     Object.entries(params).forEach(([k, v]) => {
       if (v !== null && v !== undefined && v !== '' && typeof v !== 'object') {
@@ -391,4 +398,4 @@ export async function fetchTransactionHistory(address, nextParams = null) {
       degradedReason: null,
     };
   }
-}
+                                 }
