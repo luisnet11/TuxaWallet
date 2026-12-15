@@ -16,7 +16,7 @@ import TokenIcon from './TokenIcon.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — Modal de Detalles de Transacción (v3 — pulido UX)
+ *  TUXAWALLET — Modal de Detalles de Transacción (v4 — fix "-0 ETH")
  * ============================================================================
  *  Archivo:   src/components/TransactionDetailModal.jsx
  *  Propósito: Mostrar la tx normalizada con jerarquía clara:
@@ -27,13 +27,16 @@ import TokenIcon from './TokenIcon.jsx';
  *    4) DATOS TÉCNICOS→ bloque, confirmaciones, gas, nonce, hash (con copy)
  *    + BOTÓN inferior "Ver en el Explorador"
  *
- *  CAMBIOS v3 (feedback del Director + Gemini):
- *    - "Tipo" usa label semántico (Enviar Token (ERC-20), no "Transfer").
- *    - Eliminada la fila "method" (el label semántico ya informa).
- *    - Nueva fila "Contrato del Token" (solo ERC-20 / bridge / NFT).
- *    - "De" y "Para" hacen lookup en la libreta de direcciones: si la
- *      dirección existe, muestra el NOMBRE del contacto (con la dirección
- *      truncada en pequeña debajo). Si no, muestra la dirección truncada.
+ *  CAMBIOS v4 (fix cosmético):
+ *    - FIX: cuando el monto es "0" (tx fallida sin transferencias o
+ *      interacción que no movió valor), ya NO se muestra el signo "-"/"+"
+ *      delante. Antes: "-0 ETH" (se veía raro). Ahora: "0 ETH". ✅
+ *    - El signo se muestra solo si hay monto real (>0). "<0.0001" SÍ lleva
+ *      signo (no es 0, es un monto ínfimo).
+ *
+ *  CAMBIOS v3 (feedback previo):
+ *    - Tipo semántico. Filas Contrato del Token. Lookup libreta en De/Para.
+ *    - Eliminada la fila "method".
  *
  *  CONFIRMACIONES:
  *    - getBlockNumber() al abrir el modal (caché global 30s).
@@ -78,10 +81,6 @@ const gweiFromWei = (weiStr) => {
   }
 };
 
-/**
- * Mapea el `type` semántico (generado por transactionClassifier) a un label
- * legible para la fila "Tipo" del modal. Consistente con el título de la lista.
- */
 function getTypeLabel(tx) {
   switch (tx.type) {
     case 'token_send':    return 'Enviar Token (ERC-20)';
@@ -98,10 +97,6 @@ function getTypeLabel(tx) {
   }
 }
 
-/**
- * Busca el label de un contacto en la libreta por dirección.
- * @returns {string|null} label o null si no hay contacto
- */
 function findContactLabel(address, contacts) {
   if (!address || !Array.isArray(contacts)) return null;
   const lower = address.toLowerCase();
@@ -113,7 +108,6 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
   const [copied, setCopied] = useState(null);
   const [currentBlock, setCurrentBlock] = useState(null);
 
-  // ← NUEVO: libreta de contactos para lookup en De/Para
   const { contacts } = useAddressBookStore();
 
   useEffect(() => {
@@ -202,15 +196,25 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
   const tokenSymbol = tx.symbol || 'ETH';
   const tokenAddress = tx.tokenAddress || null;
 
-  // ← NUEVO: preparar "De" y "Para" con lookup en libreta
-  // isSender=true  → user es emisor → "De: Tú", "Para: <destinatario>"
-  // isSender=false → user es receptor → "De: <remitente>", "Para: Tú"
   const fromIsUser = tx.isSender;
   const toIsUser = !tx.isSender;
   const fromContact = findContactLabel(tx.from, contacts);
   const toContact = findContactLabel(tx.to, contacts);
   const showFromCopy = !fromIsUser && !!tx.from;
   const showToCopy = !toIsUser && !!tx.to;
+
+  // ← FIX v4: preparar el "monto con signo" solo si hay monto real.
+  //   - amount === "0" → sin signo (evita "-0 ETH" en tx fallidas sin value).
+  //   - "<0.0001" SÍ lleva signo (es un valor ínfimo, no cero).
+  const amountRaw = tx.amount ?? '0';
+  const amountIsZero = amountRaw === '0';
+  const amountSign = amountIsZero
+    ? ''
+    : tx.direction === 'out'
+      ? '-'
+      : tx.direction === 'in'
+        ? '+'
+        : '±';
 
   return (
     <div
@@ -262,9 +266,10 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
           ) : tx.type === 'approve' ? (
             <p className="text-2xl font-bold text-yellow-400">Acceso permitido</p>
           ) : (
+            /* ← FIX v4: sin signo cuando amount === "0" */
             <p className="text-3xl font-bold">
-              {tx.direction === 'out' ? '-' : tx.direction === 'in' ? '+' : '±'}
-              {tx.amount} {tokenSymbol}
+              {amountSign}
+              {amountRaw} {tokenSymbol}
             </p>
           )}
 
@@ -277,13 +282,11 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
             Resumen
           </p>
 
-          {/* ← CAMBIO: Tipo semántico (Enviar Token (ERC-20), no "Transfer") */}
           <div className="flex justify-between items-center">
             <span className="text-gray-500">Tipo</span>
             <span className="font-bold text-gray-200">{getTypeLabel(tx)}</span>
           </div>
 
-          {/* Token (logo + name + symbol) */}
           {tokenAddress !== null || tokenSymbol === 'ETH' ? (
             <div className="flex justify-between items-center">
               <span className="text-gray-500">Token</span>
@@ -299,17 +302,15 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
             </div>
           ) : null}
 
-          {/* Monto exacto */}
           {!isSwap && tx.type !== 'approve' && (
             <div className="flex justify-between items-center">
               <span className="text-gray-500">Monto</span>
               <span className="font-mono text-gray-200">
-                {tx.amount} {tokenSymbol}
+                {amountRaw} {tokenSymbol}
               </span>
             </div>
           )}
 
-          {/* ← NUEVO: Contrato del Token (solo si existe tokenAddress) */}
           {tokenAddress && (
             <div className="flex justify-between items-center">
               <span className="text-gray-500">Contrato</span>
@@ -322,15 +323,12 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
             </div>
           )}
 
-          {/* ← CAMBIO: De con lookup en libreta */}
           <div className="flex justify-between items-start">
             <span className="text-gray-500 mt-0.5">De</span>
             <div className="flex items-start space-x-1 text-right">
               <div>
                 <p className="font-medium text-gray-200">
-                  {fromIsUser
-                    ? 'Tú'
-                    : fromContact || truncate(tx.from)}
+                  {fromIsUser ? 'Tú' : fromContact || truncate(tx.from)}
                 </p>
                 {!fromIsUser && fromContact && tx.from && (
                   <p className="text-[10px] font-mono text-gray-500 mt-0.5">
@@ -342,7 +340,6 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
             </div>
           </div>
 
-          {/* ← CAMBIO: Para con lookup en libreta */}
           <div className="flex justify-between items-start">
             <span className="text-gray-500 mt-0.5">Para</span>
             <div className="flex items-start space-x-1 text-right">
@@ -439,4 +436,4 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
       </div>
     </div>
   );
-                    }
+    }
