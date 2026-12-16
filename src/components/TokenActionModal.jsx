@@ -18,26 +18,29 @@ import TokenIcon from './TokenIcon.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — TokenActionModal (v2.1 — upload SVG para logos custom)
+ *  TUXAWALLET — TokenActionModal (v2.2 — fix build definitivo)
  * ============================================================================
- *  CAMBIOS v2.1 (fix build):
- *    - Reformulado el JSDoc para NO contener la secuencia asterisco-slash
- *      dentro del comentario (cerraba el comentario antes de tiempo en el
- *      parser de esbuild). Cero cambios de comportamiento.
+ *  Archivo:   src/components/TokenActionModal.jsx
+ *  Proposito: Modal de acciones sobre un token (logo, favoritos, detalles,
+ *             ocultar).
+ *
+ *  CAMBIOS v2.2 (fix build definitivo):
+ *    - Eliminado el atributo accept del input file. Motivo: los gestores
+ *      Android no reconocen la extension .svg como tipo MIME valido. Sin
+ *      accept, el picker muestra todos los archivos y validamos en JS.
+ *    - JSDoc reescrito: sin la secuencia de asterisco y barra que en v2.0
+ *      cerraba el comentario antes de tiempo en esbuild.
  *
  *  CAMBIOS v2 (fix post-Tier1):
- *    - REEMPLAZADO el input URL del logo por input file .svg + sanitizer +
- *      preview. Mismo patrón que ImportToken.jsx. Motivo: eliminar URLs
- *      arbitrarias (riesgo XSS/tracking) y usar data URI en su lugar.
- *    - Input file con `accept` permisivo (cualquier tipo) para que el
- *      picker Android funcione.
- *    - Validación en JS (extensión + tamaño + sanitize).
- *    - Si el token tiene un logoURL legacy (https:// antigua), se muestra
- *      como "Logo inválido (URL antigua)" — la CSP ya no permite URLs
- *      arbitrarias. El usuario debe subir un SVG nuevo.
+ *    - REEMPLAZADO el input URL del logo por input file .svg + sanitizer
+ *      + preview. Mismo patron que ImportToken.jsx.
+ *    - Validacion en JS (extension + tamano + sanitizer).
+ *    - Si el token tiene logoURI legacy (URL https antigua), se muestra
+ *      como "URL antigua (requiere subir SVG nuevo)". La CSP ya no permite
+ *      URLs arbitrarias.
  *
  *  SE MANTIENE:
- *    - Regla `!isOfficial`: solo tokens de comunidad pueden editar logo.
+ *    - Regla !isOfficial: solo tokens de comunidad pueden editar logo.
  *    - Resto de filas: Favoritos, Ver Detalles, Ocultar Token.
  * ============================================================================
  */
@@ -215,7 +218,7 @@ export default function TokenActionModal({ isOpen, onClose, token }) {
                 <div className="p-4 bg-gray-950/50 space-y-3">
                   <div className="flex items-center justify-between">
                     <label className="text-xs text-gray-400">
-                      Logo del Token (.svg, máx. 100 KB)
+                      Logo del Token (.svg, max. 100 KB)
                     </label>
                     <button
                       onClick={handleCancelEdit}
@@ -240,10 +243,10 @@ export default function TokenActionModal({ isOpen, onClose, token }) {
                   {!tempLogoDataUri ? (
                     <div className="bg-gray-900 border border-dashed border-gray-700 rounded-xl p-4 text-center">
                       <Upload size={20} className="mx-auto text-gray-500 mb-2" />
+                      {/* Input SIN accept: el picker Android muestra todos los archivos. */}
                       <input
                         ref={fileInputRef}
                         type="file"
-                        accept="*/*"
                         onChange={handleLogoFileChange}
                         className="block w-full text-xs text-gray-500 file:mr-3 file:py-1.5 file:px-3 file:rounded-full file:border-0 file:text-xs file:font-semibold file:bg-purple-600/20 file:text-purple-400 hover:file:bg-purple-600/40 cursor-pointer"
                       />
@@ -323,7 +326,7 @@ export default function TokenActionModal({ isOpen, onClose, token }) {
               <div>
                 <p className="font-medium text-red-400 text-sm">Ocultar Token</p>
                 <p className="text-xs text-gray-500 mt-0.5">
-                  No se mostrará en tu lista principal (podrás restaurarlo después)
+                  No se mostrara en tu lista principal (podras restaurarlo despues)
                 </p>
               </div>
             </button>
@@ -332,4 +335,4 @@ export default function TokenActionModal({ isOpen, onClose, token }) {
       </div>
     </div>
   );
-  }
+}
