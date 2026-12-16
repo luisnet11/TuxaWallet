@@ -17,34 +17,34 @@ import TokenIcon from '../../components/TokenIcon.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — Importar Token (v3.1 — fix picker Android + SVG Illustrator)
+ *  TUXAWALLET — Importar Token (v3.2 — fix build definitivo)
  * ============================================================================
  *  Archivo:   src/pages/ImportToken/ImportToken.jsx
  *  Propósito: Importar tokens oficiales (fetch desde GitHub) o personalizados
  *             (por dirección de contrato).
  *
- *  CAMBIOS v3.1 (fix build):
- *    - Reformulado el JSDoc para NO contener la secuencia asterisco-slash
- *      dentro del comentario (cerraba el comentario antes de tiempo en el
- *      parser de esbuild). Cero cambios de comportamiento.
+ *  CAMBIOS v3.2 (fix build definitivo):
+ *    - Eliminado el atributo accept del input file. Motivo: los gestores
+ *      Android no registran .svg como tipo MIME válido, entonces el picker
+ *      no mostraba archivos. Sin accept, el picker muestra todos y la
+ *      validación en JS (extension .svg + tamano + sanitizer) filtra.
+ *    - JSDoc reescrito: sin menciones a la secuencia de asterisco y barra
+ *      que en v3.0 cerraba el comentario antes de tiempo en esbuild.
  *
  *  CAMBIOS v3 (fix post-Tier1):
- *    - Input file con `accept` permisivo (cualquier tipo). Motivo: los
- *      gestores Android no registran `.svg` como `image/svg+xml`, el picker
- *      no muestra archivos. Con el wildcard se muestran todos y validamos
- *      en JS.
- *    - handleLogoFileChange lee ArrayBuffer para pasar `firstBytes` al
- *      sanitizer → detección de binarios (PNG/JPEG renombrados a .svg).
- *    - `filteredOfficial` reforzado: `String(t.name ?? '').toLowerCase()`
- *      para no crashear si algún día algún token trae `null` en un campo.
+ *    - Input file SIN accept para Android.
+ *    - handleLogoFileChange lee ArrayBuffer para pasar firstBytes al
+ *      sanitizer -> deteccion de binarios (PNG/JPEG renombrados a .svg).
+ *    - filteredOfficial reforzado: String(t.name ?? '').toLowerCase()
+ *      para no crashear si algun token trae null en un campo.
  *
  *  CAMBIOS v2 (Tier 1 — seguridad):
- *    - SVG upload en vez de URL. data URI base64 en `logoURI`.
+ *    - SVG upload en vez de URL. data URI base64 en logoURI.
  * ============================================================================
  */
 
 const TOKEN_LIST_URL = 'https://raw.githubusercontent.com/luisnet11/TuxaWallet/main/tokenlist.json';
-const MAX_SVG_FILE_BYTES = 100 * 1024; // 100 KB
+const MAX_SVG_FILE_BYTES = 100 * 1024;
 
 export default function ImportToken() {
   const navigate = useNavigate();
@@ -77,7 +77,7 @@ export default function ImportToken() {
         const data = await res.json();
         setOfficialTokens(data.tokens || []);
       } catch (err) {
-        setListError('Error de conexión con el repositorio de tokens.');
+        setListError('Error de conexion con el repositorio de tokens.');
       } finally {
         setIsFetchingList(false);
       }
@@ -145,7 +145,7 @@ export default function ImportToken() {
       return;
     }
     if (file.size > MAX_SVG_FILE_BYTES) {
-      setLogoError('El archivo excede 100 KB. Usa un SVG más ligero.');
+      setLogoError('El archivo excede 100 KB. Usa un SVG mas ligero.');
       return;
     }
 
@@ -333,7 +333,7 @@ export default function ImportToken() {
         {activeTab === 'custom' && (
           <div className="space-y-6">
             <p className="text-sm text-gray-400">
-              Pega la dirección del contrato (ERC-20) para importar un token de forma manual.
+              Pega la direccion del contrato (ERC-20) para importar un token de forma manual.
             </p>
 
             {customError && (
@@ -345,7 +345,7 @@ export default function ImportToken() {
             <div className="space-y-4">
               <div>
                 <label className="text-xs text-gray-400 mb-1 block">
-                  Dirección del Contrato
+                  Direccion del Contrato
                 </label>
                 <div className="relative">
                   <input
@@ -408,19 +408,19 @@ export default function ImportToken() {
 
                   <div>
                     <label className="text-xs text-gray-400 mb-1 block">
-                      Logo del Token (Opcional — archivo .svg)
+                      Logo del Token (Opcional - archivo .svg)
                     </label>
 
                     {!customLogoDataUri ? (
                       <div className="bg-gray-900 border border-dashed border-gray-700 rounded-xl p-4 text-center">
                         <Upload size={24} className="mx-auto text-gray-500 mb-2" />
                         <p className="text-xs text-gray-400 mb-2">
-                          Sube un logo en formato .svg (máx. 100 KB)
+                          Sube un logo en formato .svg (max. 100 KB)
                         </p>
+                        {/* Input SIN accept: el picker Android muestra todos los archivos. */}
                         <input
                           ref={fileInputRef}
                           type="file"
-                          accept="*/*"
                           onChange={handleLogoFileChange}
                           className="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-purple-600/20 file:text-purple-400 hover:file:bg-purple-600/40 cursor-pointer"
                         />
@@ -460,7 +460,7 @@ export default function ImportToken() {
                       className="text-red-400 shrink-0 mt-0.5"
                     />
                     <p className="text-xs text-red-200">
-                      Asegúrate de confiar en el emisor. Cualquiera puede crear un token con el mismo nombre.
+                      Asegurate de confiar en el emisor. Cualquiera puede crear un token con el mismo nombre.
                     </p>
                   </div>
 
@@ -479,4 +479,4 @@ export default function ImportToken() {
       </main>
     </div>
   );
-                            }
+    }
