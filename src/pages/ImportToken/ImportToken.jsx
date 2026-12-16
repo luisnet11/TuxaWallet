@@ -17,12 +17,22 @@ import TokenIcon from '../../components/TokenIcon.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — Importar Token (v3 — fix picker Android + SVG Illustrator)
+ *  TUXAWALLET — Importar Token (v3.1 — fix picker Android + SVG Illustrator)
  * ============================================================================
+ *  Archivo:   src/pages/ImportToken/ImportToken.jsx
+ *  Propósito: Importar tokens oficiales (fetch desde GitHub) o personalizados
+ *             (por dirección de contrato).
+ *
+ *  CAMBIOS v3.1 (fix build):
+ *    - Reformulado el JSDoc para NO contener la secuencia asterisco-slash
+ *      dentro del comentario (cerraba el comentario antes de tiempo en el
+ *      parser de esbuild). Cero cambios de comportamiento.
+ *
  *  CAMBIOS v3 (fix post-Tier1):
- *    - `accept="*/*"` en el input file. Motivo: los gestores Android no
- *      registran `.svg` como `image/svg+xml`, el picker no muestra archivos.
- *      Con `*/*` se muestran todos y validamos en JS.
+ *    - Input file con `accept` permisivo (cualquier tipo). Motivo: los
+ *      gestores Android no registran `.svg` como `image/svg+xml`, el picker
+ *      no muestra archivos. Con el wildcard se muestran todos y validamos
+ *      en JS.
  *    - handleLogoFileChange lee ArrayBuffer para pasar `firstBytes` al
  *      sanitizer → detección de binarios (PNG/JPEG renombrados a .svg).
  *    - `filteredOfficial` reforzado: `String(t.name ?? '').toLowerCase()`
@@ -75,7 +85,6 @@ export default function ImportToken() {
     fetchList();
   }, [activeTab]);
 
-  // ← CAMBIO v3: defensivo ante null en cualquier campo
   const filteredOfficial = useMemo(() => {
     const term = searchTerm.toLowerCase();
     return officialTokens.filter((t) => {
@@ -124,7 +133,6 @@ export default function ImportToken() {
     if (isAddress(val)) fetchCustomToken(val);
   };
 
-  // ← CAMBIO v3: lectura binaria + sanitizer con firstBytes
   const handleLogoFileChange = async (e) => {
     setLogoError('');
     setCustomLogoDataUri(null);
@@ -132,7 +140,6 @@ export default function ImportToken() {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    // Validación temprana de extensión
     if (!file.name.toLowerCase().endsWith('.svg') && file.type !== 'image/svg+xml') {
       setLogoError('Solo se admiten archivos .svg.');
       return;
@@ -143,7 +150,6 @@ export default function ImportToken() {
     }
 
     try {
-      // Leer como ArrayBuffer para inspeccionar bytes y decodificar texto
       const arrayBuffer = await file.arrayBuffer();
       const firstBytes = new Uint8Array(arrayBuffer.slice(0, 16));
       const svgText = new TextDecoder('utf-8').decode(arrayBuffer);
@@ -411,7 +417,6 @@ export default function ImportToken() {
                         <p className="text-xs text-gray-400 mb-2">
                           Sube un logo en formato .svg (máx. 100 KB)
                         </p>
-                        {/* ← CAMBIO v3: accept="*/*" para Android picker */}
                         <input
                           ref={fileInputRef}
                           type="file"
@@ -474,4 +479,4 @@ export default function ImportToken() {
       </main>
     </div>
   );
-  }
+                            }
