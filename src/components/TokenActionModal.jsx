@@ -18,13 +18,19 @@ import TokenIcon from './TokenIcon.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — TokenActionModal (v2 — upload SVG para logos custom)
+ *  TUXAWALLET — TokenActionModal (v2.1 — upload SVG para logos custom)
  * ============================================================================
+ *  CAMBIOS v2.1 (fix build):
+ *    - Reformulado el JSDoc para NO contener la secuencia asterisco-slash
+ *      dentro del comentario (cerraba el comentario antes de tiempo en el
+ *      parser de esbuild). Cero cambios de comportamiento.
+ *
  *  CAMBIOS v2 (fix post-Tier1):
  *    - REEMPLAZADO el input URL del logo por input file .svg + sanitizer +
  *      preview. Mismo patrón que ImportToken.jsx. Motivo: eliminar URLs
  *      arbitrarias (riesgo XSS/tracking) y usar data URI en su lugar.
- *    - accept="*/*" en el input file para que el picker Android funcione.
+ *    - Input file con `accept` permisivo (cualquier tipo) para que el
+ *      picker Android funcione.
  *    - Validación en JS (extensión + tamaño + sanitize).
  *    - Si el token tiene un logoURL legacy (https:// antigua), se muestra
  *      como "Logo inválido (URL antigua)" — la CSP ya no permite URLs
@@ -60,7 +66,6 @@ export default function TokenActionModal({ isOpen, onClose, token }) {
   const isOfficial =
     token.address === 'native' || !!TOKEN_MAP[token.address.toLowerCase()];
 
-  // ← NUEVO v2: detectar si el logo actual es legacy (URL https:// de antes del Tier 1)
   const currentLogoIsLegacy =
     token.logoURI &&
     typeof token.logoURI === 'string' &&
@@ -80,7 +85,6 @@ export default function TokenActionModal({ isOpen, onClose, token }) {
     onClose();
   };
 
-  // ← NUEVO v2: mismo patrón que ImportToken
   const handleLogoFileChange = async (e) => {
     setLogoError('');
     const file = e.target.files?.[0];
@@ -146,7 +150,6 @@ export default function TokenActionModal({ isOpen, onClose, token }) {
       >
         <div className="w-12 h-1.5 bg-gray-700 rounded-full mx-auto mt-4 md:hidden"></div>
 
-        {/* HEADER COMPACTO */}
         <div className="flex justify-between items-center p-4 border-b border-white/5">
           <div className="flex items-center space-x-3">
             <TokenIcon
@@ -178,7 +181,6 @@ export default function TokenActionModal({ isOpen, onClose, token }) {
         )}
 
         <div className="flex flex-col">
-          {/* FILA 1: EDITAR LOGO (solo comunidad) */}
           {!isOfficial && (
             <div className="border-b border-white/5">
               {!isEditingLogo ? (
@@ -285,7 +287,6 @@ export default function TokenActionModal({ isOpen, onClose, token }) {
             </div>
           )}
 
-          {/* FILA 2: FAVORITOS */}
           <button
             onClick={handleToggleFavorite}
             className="w-full flex items-center justify-between p-4 border-b border-white/5 hover:bg-white/5 transition-colors text-left"
@@ -302,7 +303,6 @@ export default function TokenActionModal({ isOpen, onClose, token }) {
             </div>
           </button>
 
-          {/* FILA 3: VER DETALLES */}
           <button
             onClick={handleViewDetails}
             className="w-full flex items-center justify-between p-4 border-b border-white/5 hover:bg-white/5 transition-colors text-left"
@@ -314,7 +314,6 @@ export default function TokenActionModal({ isOpen, onClose, token }) {
             <ChevronRight size={16} className="text-gray-500" />
           </button>
 
-          {/* OCULTAR */}
           <div className="pt-2 pb-2">
             <button
               onClick={handleHide}
