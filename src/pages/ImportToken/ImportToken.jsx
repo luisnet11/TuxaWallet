@@ -24,20 +24,9 @@ import TokenIcon from '../../components/TokenIcon.jsx';
  *             Tuxachain del repo tuxa-assets) o personalizados por address.
  *
  *  CAMBIOS v4 (arquitectura unificada):
- *    - Fetch en paralelo de AMBOS repositorios:
- *        · Main (punteados): tokenlist.json directo (metadata completa).
- *        · Community (nativos Tuxachain): tokenlist.json es índice, hay que
- *          fetchear tokens/<folder>/token.json para metadata, y construir
- *          logoURI apuntando al logo.svg del folder vía jsDelivr.
- *    - Badges visuales distintos:
- *        · "Puenteado" (azul) — type === 'bridged' (main repo)
- *        · "Nativo Tuxachain" (morado) — type === 'native' (community repo)
+ *    - Fetch en paralelo de AMBOS repositorios (main + community).
+ *    - Badges "Puenteado" (azul) vs "Nativo Tuxachain" (morado).
  *    - Listado único unificado con ambos.
- *    - Si un repo falla → seguimos con el otro (Promise.allSettled).
- *
- *  CAMBIOS v3.2 (fix build): sin accept en input file; JSDoc sin * /.
- *  CAMBIOS v3: input permisivo para Android; filteredOfficial defensivo.
- *  CAMBIOS v2: SVG upload en vez de URL; data URI base64 en logoURI.
  * ============================================================================
  */
 
@@ -72,9 +61,6 @@ export default function ImportToken() {
   const [logoError, setLogoError] = useState('');
   const fileInputRef = useRef(null);
 
-  // ────────────────────────────────────────────────────────────────────────
-  // Fetch de AMBOS repositorios (main + community) al entrar en Descubrir
-  // ────────────────────────────────────────────────────────────────────────
   useEffect(() => {
     if (activeTab !== 'discover' || discoverList.length > 0) return;
 
@@ -83,7 +69,6 @@ export default function ImportToken() {
       setListError('');
 
       try {
-        // Fetch paralelo: main + community index
         const [mainRes, communityRes] = await Promise.allSettled([
           fetch(MAIN_TOKENLIST_URL, { cache: 'no-store' }).then((r) =>
             r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))
@@ -93,7 +78,6 @@ export default function ImportToken() {
           ),
         ]);
 
-        // Main (punteados): metadata completa ya en el JSON
         let mainTokens = [];
         if (mainRes.status === 'fulfilled') {
           const arr = Array.isArray(mainRes.value?.tokens)
@@ -113,7 +97,6 @@ export default function ImportToken() {
           );
         }
 
-        // Community (nativos Tuxachain): índice + fetch de cada token.json
         let communityTokens = [];
         if (communityRes.status === 'fulfilled') {
           const entries = Array.isArray(communityRes.value?.tokens)
@@ -286,7 +269,7 @@ export default function ImportToken() {
     if (isTracked) return 'tracked';
     return 'untracked';
   };
-
+  
   return (
     <div className="max-w-md mx-auto min-h-screen bg-gray-950 text-white flex flex-col relative">
       <header className="p-4 flex items-center space-x-3 bg-gray-950 z-10 sticky top-0">
@@ -517,4 +500,67 @@ export default function ImportToken() {
                           className="mx-auto text-gray-500 mb-2"
                         />
                         <p className="text-xs text-gray-400 mb-2">
-     
+                          Sube un logo en formato .svg (max. 100 KB)
+                        </p>
+                        <input
+                          ref={fileInputRef}
+                          type="file"
+                          onChange={handleLogoFileChange}
+                          className="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-purple-600/20 file:text-purple-400 hover:file:bg-purple-600/40 cursor-pointer"
+                        />
+                      </div>
+                    ) : (
+                      <div className="bg-gray-900 border border-white/10 rounded-xl p-4 flex items-center justify-between">
+                        <div className="flex items-center space-x-3">
+                          <img
+                            src={customLogoDataUri}
+                            alt="Logo"
+                            className="w-12 h-12 rounded-full bg-gray-800 object-contain"
+                          />
+                          <p className="text-xs text-green-400">
+                            Logo cargado correctamente
+                          </p>
+                        </div>
+                        <button
+                          onClick={handleRemoveLogo}
+                          className="p-2 text-gray-400 hover:text-red-400 bg-gray-800 rounded-lg"
+                          aria-label="Quitar logo"
+                        >
+                          <X size={16} />
+                        </button>
+                      </div>
+                    )}
+
+                    {logoError && (
+                      <p className="text-xs text-red-400 mt-1 flex items-center gap-1">
+                        <AlertCircle size={12} /> {logoError}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex items-start space-x-3 bg-red-500/10 border border-red-500/20 p-3 rounded-xl">
+                    <AlertCircle
+                      size={20}
+                      className="text-red-400 shrink-0 mt-0.5"
+                    />
+                    <p className="text-xs text-red-200">
+                      Asegurate de confiar en el emisor. Cualquiera puede crear un token con el mismo nombre.
+                    </p>
+                  </div>
+
+                  <button
+                    onClick={handleImportCustom}
+                    className="w-full bg-purple-600 hover:bg-purple-500 text-white font-bold py-4 rounded-xl transition-all flex items-center justify-center space-x-2"
+                  >
+                    <CheckCircle2 size={20} />
+                    <span>Importar Token</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
