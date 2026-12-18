@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { useWalletStore } from './store/useWalletStore.js';
 import { injectTuxaProvider } from './services/walletProvider.js';
+import { hydrateRegistry, isRegistryHydrated } from './services/tokenRegistry.service.js';
 import useAutoLock from './hooks/useAutoLock.js';
 
 import Welcome from './pages/Welcome/Welcome.jsx';
@@ -41,14 +42,12 @@ function AppContent() {
       <Routes>
         <Route path="/welcome" element={<Welcome />} />
         <Route path="/create-wallet" element={<CreateWallet />} />
-        
-        {/* NUEVAS RUTAS INDEPENDIENTES */}
         <Route path="/import-mnemonic" element={<ImportMnemonic />} />
         <Route path="/import-backup" element={<ImportBackup />} />
-        
-        <Route 
-          path="/unlock" 
-          element={vaultBlob ? <UnlockWallet /> : <Navigate to="/welcome" replace />} 
+
+        <Route
+          path="/unlock"
+          element={vaultBlob ? <UnlockWallet /> : <Navigate to="/welcome" replace />}
         />
 
         <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
@@ -61,13 +60,13 @@ function AppContent() {
         <Route path="/settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
         <Route path="/token-detail" element={<ProtectedRoute><TokenDetail /></ProtectedRoute>} />
 
-        <Route 
-          path="*" 
+        <Route
+          path="*"
           element={
-            !vaultBlob 
-              ? <Navigate to="/welcome" replace /> 
+            !vaultBlob
+              ? <Navigate to="/welcome" replace />
               : (!isUnlocked ? <Navigate to="/unlock" replace /> : <Navigate to="/dashboard" replace />)
-          } 
+          }
         />
       </Routes>
 
@@ -77,9 +76,30 @@ function AppContent() {
 }
 
 export default function App() {
+  // ← NUEVO: suscribimos vaultBlob para el efecto de re-sync
+  const vaultBlob = useWalletStore((s) => s.vaultBlob);
+
   useEffect(() => {
     injectTuxaProvider();
+    // ← CAMBIO: hidratar registry (fire-and-forget). Al terminar, sync de
+    // verified flags en trackedTokens (tokens que acaban de ser marcados
+    // oficiales tras la hidratación necesitan que su `verified` se actualice).
+    hydrateRegistry().then(() => {
+      useWalletStore.getState().syncOfficialTokens();
+    });
   }, []);
+
+  // ← NUEVO: si el usuario crea/importa billetera DESPUÉS de que hydrate
+  // haya terminado (ej. ya estaba hidratado de un mount previo, o el
+  // create/import tarda más), re-sync verified flags. Cubre el caso:
+  // - trackedTokens = DEFAULT_TOKENS (sin verified flag) tras import
+  // - hydrate ya completó antes → TOKEN_MAP tiene los 5 punteados
+  // - syncOfficialTokens → marca verified:true en AURORA, wNEAR, USDC, USDT
+  useEffect(() => {
+    if (vaultBlob && isRegistryHydrated()) {
+      useWalletStore.getState().syncOfficialTokens();
+    }
+  }, [vaultBlob]);
 
   return (
     <BrowserRouter>
