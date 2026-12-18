@@ -1,13 +1,19 @@
 /**
  * ============================================================================
- *  TUXAWALLET — Historial de Transacciones (v2.5 — Etapa 2 DApp fields)
+ *  TUXAWALLET — Historial de Transacciones (v2.6 — DApp hydrate await)
  * ============================================================================
  *  Archivo:   src/services/history.service.js
  *
+ *  CAMBIOS v2.6 (fix race condition DApp):
+ *    - NUEVO: `await hydrateDappRegistry()` al inicio de
+ *      fetchTransactionHistory. Motivo: el classifier lee dappMap síncrono.
+ *      Si el fetch del histórico corre ANTES de que hydrateDappRegistry
+ *      termine, ninguna tx se marca como DApp. Ahora esperamos (~500ms en
+ *      el primer fetch, 0ms después por hydrated=true).
+ *
  *  CAMBIOS v2.5 (Etapa 2 — DApps Registry):
- *    - NUEVO: campos dapp* (dappName, dappLogoURI, dappCategory, dappKind,
+ *    - Campos dapp* (dappName, dappLogoURI, dappCategory, dappKind,
  *      dappAction) en el objeto normalizado. Vienen del classifier.
- *    - Null si la tx no involucra una DApp conocida.
  *
  *  CAMBIOS v2.4 (Tier 1 — sanitización de logs).
  *  CAMBIOS v2.3 (decimales adaptativos + counterparty real).
@@ -17,6 +23,7 @@
  */
 
 import { classifyTransaction } from './transactionClassifier.js';
+import { hydrateDappRegistry } from './dappRegistry.service.js';
 
 const BLOCKSCOUT_API_URL = 'https://0x4e4542e3.explorer.aurora-cloud.dev/api/v2';
 
@@ -179,8 +186,9 @@ function normalizeTx(tx, transfers, userAddress, degraded) {
       tokenAddress = tBurn.tokenAddress;
     } else {
       const tPrimary =
-        transfersNorm.find((t) => t.direction === 'out' || t.direction === 'in') ||
-        transfersNorm[0];
+        transfersNorm.find(
+          (t) => t.direction === 'out' || t.direction === 'in'
+        ) || transfersNorm[0];
       amount = tPrimary.amount;
       symbol = tPrimary.symbol;
       decimals = tPrimary.decimals;
@@ -203,12 +211,18 @@ function normalizeTx(tx, transfers, userAddress, degraded) {
   let counterpartyTo = toHash;
 
   if (
-    (cls.type === 'token_send' || cls.type === 'token_receive' || cls.type === 'nft') &&
+    (cls.type === 'token_send' ||
+      cls.type === 'token_receive' ||
+      cls.type === 'nft') &&
     transfersNorm.length > 0
   ) {
     const primaryTransfer =
-      transfersNorm.find((t) => t.direction === 'out' || t.direction === 'in' || t.direction === 'self') ||
-      transfersNorm[0];
+      transfersNorm.find(
+        (t) =>
+          t.direction === 'out' ||
+          t.direction === 'in' ||
+          t.direction === 'self'
+      ) || transfersNorm[0];
     if (primaryTransfer) {
       if (primaryTransfer.from) counterpartyFrom = primaryTransfer.from;
       if (primaryTransfer.to) counterpartyTo = primaryTransfer.to;
@@ -249,7 +263,7 @@ function normalizeTx(tx, transfers, userAddress, degraded) {
     nonce: tx.nonce ?? null,
     value: tx.value ? String(tx.value) : '0',
     _degraded: !!degraded,
-    // ← NUEVO Etapa 2: DApp metadata (null si no aplica)
+    // DApp metadata (Etapa 2) — null si no aplica
     dappName: cls.dappName || null,
     dappLogoURI: cls.dappLogoURI || null,
     dappCategory: cls.dappCategory || null,
@@ -270,6 +284,11 @@ export async function fetchTransactionHistory(address, nextParams = null) {
   }
 
   try {
+    // ← NUEVO v2.6: esperar a que el DApp registry hidrate antes de clasificar.
+    // Primera llamada: ~500ms. Siguientes: 0ms (hydrated=true).
+    // Si falla el fetch, retorna sin bloquear (degradado, sin DApp metadata).
+    await hydrateDappRegistry();
+
     const cleanAddress = address.trim();
     if (!/^0x[a-fA-F0-9]{40}$/.test(cleanAddress)) {
       throw new Error('Dirección EVM inválida');
@@ -297,7 +316,8 @@ export async function fetchTransactionHistory(address, nextParams = null) {
     } else {
       degraded = true;
       degradedReason =
-        transfersRes.reason?.message || 'No se pudieron cargar los token-transfers';
+        transfersRes.reason?.message ||
+        'No se pudieron cargar los token-transfers';
     }
 
     const transfersByHash = new Map();
