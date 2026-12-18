@@ -17,21 +17,15 @@ import TokenIcon from '../../components/TokenIcon.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — Importar Token (v4 — main + community registry)
+ *  TUXAWALLET — Importar Token (v5 — bridge-token.json)
  * ============================================================================
  *  Archivo:   src/pages/ImportToken/ImportToken.jsx
- *  Propósito: Importar tokens oficiales (punteados del main repo + nativos
- *             Tuxachain del repo tuxa-assets) o personalizados por address.
- *
- *  CAMBIOS v4 (arquitectura unificada):
- *    - Fetch en paralelo de AMBOS repositorios (main + community).
- *    - Badges "Puenteado" (azul) vs "Nativo Tuxachain" (morado).
- *    - Listado único unificado con ambos.
+ *  CAMBIOS v5: Bridged tokens desde tuxa-assets/bridge-token.json.
  * ============================================================================
  */
 
-const MAIN_TOKENLIST_URL =
-  'https://raw.githubusercontent.com/luisnet11/TuxaWallet/main/tokenlist.json';
+const BRIDGED_TOKENLIST_URL =
+  'https://raw.githubusercontent.com/luisnet11/tuxa-assets/main/bridge-token.json';
 const COMMUNITY_TOKENLIST_URL =
   'https://raw.githubusercontent.com/luisnet11/tuxa-assets/main/tokenlist.json';
 const COMMUNITY_TOKEN_BASE =
@@ -69,8 +63,8 @@ export default function ImportToken() {
       setListError('');
 
       try {
-        const [mainRes, communityRes] = await Promise.allSettled([
-          fetch(MAIN_TOKENLIST_URL, { cache: 'no-store' }).then((r) =>
+        const [bridgedRes, communityRes] = await Promise.allSettled([
+          fetch(BRIDGED_TOKENLIST_URL, { cache: 'no-store' }).then((r) =>
             r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))
           ),
           fetch(COMMUNITY_TOKENLIST_URL, { cache: 'no-store' }).then((r) =>
@@ -78,12 +72,12 @@ export default function ImportToken() {
           ),
         ]);
 
-        let mainTokens = [];
-        if (mainRes.status === 'fulfilled') {
-          const arr = Array.isArray(mainRes.value?.tokens)
-            ? mainRes.value.tokens
+        let bridgedTokens = [];
+        if (bridgedRes.status === 'fulfilled') {
+          const arr = Array.isArray(bridgedRes.value?.tokens)
+            ? bridgedRes.value.tokens
             : [];
-          mainTokens = arr
+          bridgedTokens = arr
             .filter((t) => t?.address && t?.symbol)
             .map((t) => ({
               ...t,
@@ -92,8 +86,8 @@ export default function ImportToken() {
             }));
         } else {
           console.warn(
-            '[TuxaWallet] Main tokenlist fetch failed:',
-            mainRes.reason?.message
+            '[TuxaWallet] Bridged tokenlist fetch failed:',
+            bridgedRes.reason?.message
           );
         }
 
@@ -131,7 +125,7 @@ export default function ImportToken() {
           );
         }
 
-        const merged = [...mainTokens, ...communityTokens];
+        const merged = [...bridgedTokens, ...communityTokens];
 
         if (merged.length === 0) {
           setListError('Error de conexion con los repositorios de tokens.');
@@ -269,7 +263,7 @@ export default function ImportToken() {
     if (isTracked) return 'tracked';
     return 'untracked';
   };
-  
+ 
   return (
     <div className="max-w-md mx-auto min-h-screen bg-gray-950 text-white flex flex-col relative">
       <header className="p-4 flex items-center space-x-3 bg-gray-950 z-10 sticky top-0">
@@ -563,4 +557,4 @@ export default function ImportToken() {
       </main>
     </div>
   );
-}
+          } 
