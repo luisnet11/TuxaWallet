@@ -1,34 +1,24 @@
 /**
  * ============================================================================
- *  TUXAWALLET — Historial de Transacciones (v2.4)
+ *  TUXAWALLET — Historial de Transacciones (v2.5 — Etapa 2 DApp fields)
  * ============================================================================
- *  CAMBIOS v2.4 (Tier 1 — sanitización de logs):
- *    - console.error cambiado de `error` completo (incluye stack traces,
- *      nombres de funciones internas, rutas de archivos) a `error?.message`.
- *      Motivo: sanitización de logs. No filtrar detalles internos a la consola.
+ *  Archivo:   src/services/history.service.js
  *
- *  CAMBIOS v2.3 (decimales adaptativos + counterparty real):
- *    - formatAmount con hasta 8 dec significativos + `…` si excede.
- *    - formatNativeEth delega a formatAmount.
- *    - NUEVO: counterpartyFrom / counterpartyTo (destinatario real en P2P
- *      ERC-20/NFT, usando transfers[0] en lugar de tx.from/tx.to).
+ *  CAMBIOS v2.5 (Etapa 2 — DApps Registry):
+ *    - NUEVO: campos dapp* (dappName, dappLogoURI, dappCategory, dappKind,
+ *      dappAction) en el objeto normalizado. Vienen del classifier.
+ *    - Null si la tx no involucra una DApp conocida.
  *
+ *  CAMBIOS v2.4 (Tier 1 — sanitización de logs).
+ *  CAMBIOS v2.3 (decimales adaptativos + counterparty real).
  *  CAMBIOS v2.1 (fix 422): eliminado ?t=Date.now().
  *  CAMBIOS v2 (Etapa 1): cruce tx+transfers, degraded, paginación cruzada.
- *
- *  SEGURIDAD:
- *    - NO exponemos token.icon_url (URL arbitraria → XSS/tracking).
- *    - Logs sanitizados (solo error.message).
  * ============================================================================
  */
 
 import { classifyTransaction } from './transactionClassifier.js';
 
 const BLOCKSCOUT_API_URL = 'https://0x4e4542e3.explorer.aurora-cloud.dev/api/v2';
-
-/* ---------------------------------------------------------------------------
- * Helpers
- * ------------------------------------------------------------------------ */
 
 function buildUrl(path, params) {
   const url = new URL(`${BLOCKSCOUT_API_URL}${path}`);
@@ -107,10 +97,6 @@ function formatNativeEth(rawValue) {
   }
 }
 
-/* ---------------------------------------------------------------------------
- * Fetch paralelo + cruce
- * ------------------------------------------------------------------------ */
-
 async function fetchTransactions(address, pageParams) {
   const url = buildUrl(`/addresses/${address}/transactions`, pageParams);
   const data = await fetchJson(url);
@@ -128,10 +114,6 @@ async function fetchTokenTransfers(address, pageParams) {
     nextPage: data?.next_page_params || null,
   };
 }
-
-/* ---------------------------------------------------------------------------
- * Normalización
- * ------------------------------------------------------------------------ */
 
 function normalizeTx(tx, transfers, userAddress, degraded) {
   const user = userAddress.toLowerCase();
@@ -197,9 +179,8 @@ function normalizeTx(tx, transfers, userAddress, degraded) {
       tokenAddress = tBurn.tokenAddress;
     } else {
       const tPrimary =
-        transfersNorm.find(
-          (t) => t.direction === 'out' || t.direction === 'in'
-        ) || transfersNorm[0];
+        transfersNorm.find((t) => t.direction === 'out' || t.direction === 'in') ||
+        transfersNorm[0];
       amount = tPrimary.amount;
       symbol = tPrimary.symbol;
       decimals = tPrimary.decimals;
@@ -222,18 +203,12 @@ function normalizeTx(tx, transfers, userAddress, degraded) {
   let counterpartyTo = toHash;
 
   if (
-    (cls.type === 'token_send' ||
-      cls.type === 'token_receive' ||
-      cls.type === 'nft') &&
+    (cls.type === 'token_send' || cls.type === 'token_receive' || cls.type === 'nft') &&
     transfersNorm.length > 0
   ) {
     const primaryTransfer =
-      transfersNorm.find(
-        (t) =>
-          t.direction === 'out' ||
-          t.direction === 'in' ||
-          t.direction === 'self'
-      ) || transfersNorm[0];
+      transfersNorm.find((t) => t.direction === 'out' || t.direction === 'in' || t.direction === 'self') ||
+      transfersNorm[0];
     if (primaryTransfer) {
       if (primaryTransfer.from) counterpartyFrom = primaryTransfer.from;
       if (primaryTransfer.to) counterpartyTo = primaryTransfer.to;
@@ -274,12 +249,14 @@ function normalizeTx(tx, transfers, userAddress, degraded) {
     nonce: tx.nonce ?? null,
     value: tx.value ? String(tx.value) : '0',
     _degraded: !!degraded,
+    // ← NUEVO Etapa 2: DApp metadata (null si no aplica)
+    dappName: cls.dappName || null,
+    dappLogoURI: cls.dappLogoURI || null,
+    dappCategory: cls.dappCategory || null,
+    dappKind: cls.dappKind || null,
+    dappAction: cls.dappAction || null,
   };
 }
-
-/* ---------------------------------------------------------------------------
- * API pública
- * ------------------------------------------------------------------------ */
 
 export async function fetchTransactionHistory(address, nextParams = null) {
   if (!address) {
@@ -320,8 +297,7 @@ export async function fetchTransactionHistory(address, nextParams = null) {
     } else {
       degraded = true;
       degradedReason =
-        transfersRes.reason?.message ||
-        'No se pudieron cargar los token-transfers';
+        transfersRes.reason?.message || 'No se pudieron cargar los token-transfers';
     }
 
     const transfersByHash = new Map();
@@ -354,7 +330,6 @@ export async function fetchTransactionHistory(address, nextParams = null) {
       degradedReason,
     };
   } catch (error) {
-    // ← CAMBIO v2.4: log sanitizado (solo message, no stack trace completo)
     console.error(
       '[TuxaWallet] History error:',
       error?.message || 'unknown error'
@@ -367,4 +342,4 @@ export async function fetchTransactionHistory(address, nextParams = null) {
       degradedReason: null,
     };
   }
-}
+    }
