@@ -1,42 +1,28 @@
 /**
  * ============================================================================
- *  TUXAWALLET — Token Registry Hydration Service (v2 — JSON-only)
+ *  TUXAWALLET — Token Registry Hydration Service (v3)
  * ============================================================================
  *  Archivo:   src/services/tokenRegistry.service.js
  *
- *  CAMBIOS v2 (JSON-only):
- *    - REBUILD semántica: al hidratar, TOKEN_MAP se limpia completamente
- *      (excepto `native`) y se repuebla con lo que devuelvan los JSONs.
- *      Antes era merge aditivo con bootstrap hardcoded.
- *    - Motivo: arquitectura JSON-only. Los JSONs son la única fuente de
- *      verdad para ERC-20 tokens. Bootstrap hardcoded eliminado (excepto
- *      native, que no es ERC-20).
- *    - Si ambos JSONs fallan → TOKEN_MAP queda solo con `native`. La app
- *      sigue funcional (balances vía trackedTokens, logos fallback Aurora
- *      CDN por symbol, precios fallback). Próximo reload reintenta.
+ *  CAMBIOS v3 (arquitectura unificada):
+ *    - Bridged tokens ahora vienen de `tuxa-assets/bridget-token.json`
+ *      (antes: TuxaWallet/tokenlist.json, eliminado del repo main).
+ *    - Community index sigue en `tuxa-assets/tokenlist.json`.
+ *    - Community per-token metadata sigue en `tuxa-assets/tokens/<folder>/token.json`.
+ *    - Sin cambios de comportamiento: rebuild de TOKEN_MAP, preservando native.
  *
- *  COMPORTAMIENTO:
- *    - Idempotente: `hydrated` flag module-scoped. Una vez exitoso, no
- *      vuelve a correr en la sesión.
- *    - No bloqueante: fire-and-forget desde App.jsx. Mientras tanto, los
- *      consumidores leen TOKEN_MAP parcial (solo native).
- *    - Partial OK: si main OK pero community falla → main se hidrata, la
- *      siguiente llamada (reload) reintenta. Igual al revés.
- *
- *  CAMPOS HIDRATADOS POR TOKEN:
- *    - coingeckoId, symbol, name, decimals, isStable, logoURI, type, address
- *
- *  SEGURIDAD:
- *    - Solo fetch a dominios permitidos por CSP.
- *    - Validación de campos antes de mutar TOKEN_MAP.
- *    - No evalúa ningún campo del JSON.
+ *  FUENTES:
+ *    - Bridged: tuxa-assets/bridget-token.json (metadata completa)
+ *    - Community: tuxa-assets/tokenlist.json (índice) +
+ *                 tuxa-assets/tokens/<folder>/token.json (metadata) +
+ *                 cdn.jsdelivr.net/.../tokens/<folder>/logo.svg (logo)
  * ============================================================================
  */
 
 import { TOKEN_MAP } from '../config/tokens.config.js';
 
-const MAIN_TOKENLIST_URL =
-  'https://raw.githubusercontent.com/luisnet11/TuxaWallet/main/tokenlist.json';
+const BRIDGED_TOKENLIST_URL =
+  'https://raw.githubusercontent.com/luisnet11/tuxa-assets/main/bridget-token.json';
 const COMMUNITY_TOKENLIST_URL =
   'https://raw.githubusercontent.com/luisnet11/tuxa-assets/main/tokenlist.json';
 const COMMUNITY_TOKEN_BASE =
@@ -44,13 +30,8 @@ const COMMUNITY_TOKEN_BASE =
 const COMMUNITY_LOGO_BASE =
   'https://cdn.jsdelivr.net/gh/luisnet11/tuxa-assets@main/tokens';
 
-// Estado del módulo
 let hydrated = false;
 let hydrationPromise = null;
-
-/* ---------------------------------------------------------------------------
- * Helpers
- * ------------------------------------------------------------------------ */
 
 function fetchJson(url) {
   return fetch(url, { cache: 'no-store' }).then((r) => {
@@ -59,8 +40,8 @@ function fetchJson(url) {
   });
 }
 
-async function fetchMainTokens() {
-  const data = await fetchJson(MAIN_TOKENLIST_URL);
+async function fetchBridgedTokens() {
+  const data = await fetchJson(BRIDGED_TOKENLIST_URL);
   const tokens = Array.isArray(data?.tokens) ? data.tokens : [];
   return tokens.filter((t) => t?.address && t?.symbol);
 }
@@ -97,10 +78,6 @@ async function fetchCommunityTokens() {
   return metas.filter(Boolean);
 }
 
-/**
- * Repuebla TOKEN_MAP[addr] con datos del JSON. Reemplaza la entry completa
- * (no merge con bootstrap). Preserva `native` (nunca se sobreescribe).
- */
 function putTokensIntoMap(tokens, defaultType) {
   tokens.forEach((t) => {
     const addr = String(t?.address || '').toLowerCase();
@@ -119,34 +96,24 @@ function putTokensIntoMap(tokens, defaultType) {
   });
 }
 
-/* ---------------------------------------------------------------------------
- * API pública
- * ------------------------------------------------------------------------ */
-
-/**
- * Hidrata TOKEN_MAP desde los 2 repositorios. Idempotente.
- * Fire-and-forget desde App.jsx.
- *
- * @returns {Promise<void>}
- */
 export function hydrateRegistry() {
   if (hydrated) return Promise.resolve();
   if (hydrationPromise) return hydrationPromise;
 
   hydrationPromise = (async () => {
     try {
-      const [mainResult, communityResult] = await Promise.allSettled([
-        fetchMainTokens(),
+      const [bridgedResult, communityResult] = await Promise.allSettled([
+        fetchBridgedTokens(),
         fetchCommunityTokens(),
       ]);
 
-      const mainOk = mainResult.status === 'fulfilled';
+      const bridgedOk = bridgedResult.status === 'fulfilled';
       const communityOk = communityResult.status === 'fulfilled';
 
-      if (!mainOk) {
+      if (!bridgedOk) {
         console.warn(
-          '[TuxaWallet] Main tokenlist fetch failed:',
-          mainResult.reason?.message
+          '[TuxaWallet] Bridged tokenlist fetch failed:',
+          bridgedResult.reason?.message
         );
       }
       if (!communityOk) {
@@ -156,21 +123,16 @@ export function hydrateRegistry() {
         );
       }
 
-      // ← CAMBIO v2: REBUILD (wipe & repopulate) en vez de merge aditivo.
-      // Preservamos `native` (no viene en JSON, es el gas token hardcoded).
       const nativeEntry = TOKEN_MAP['native'];
       Object.keys(TOKEN_MAP).forEach((k) => {
         if (k !== 'native') delete TOKEN_MAP[k];
       });
       if (nativeEntry) TOKEN_MAP['native'] = nativeEntry;
 
-      if (mainOk) putTokensIntoMap(mainResult.value, 'bridged');
+      if (bridgedOk) putTokensIntoMap(bridgedResult.value, 'bridged');
       if (communityOk) putTokensIntoMap(communityResult.value, 'native');
 
-      // Marcar hidratado si al menos un repo respondió.
-      // Si ambos fallan → hydrated=false → próximo hydrateRegistry reintenta
-      // (ocurre al recargar la app, ya que module state se resetea).
-      if (mainOk || communityOk) {
+      if (bridgedOk || communityOk) {
         hydrated = true;
       }
     } catch (err) {
@@ -183,10 +145,6 @@ export function hydrateRegistry() {
   return hydrationPromise;
 }
 
-/**
- * ¿Se hidrató al menos una vez con éxito?
- * @returns {boolean}
- */
 export function isRegistryHydrated() {
   return hydrated;
-      }
+}
