@@ -4,32 +4,36 @@ import { useWalletStore } from '../store/useWalletStore.js';
 
 /**
  * ============================================================================
- *  TUXAWALLET — useAutoLock (v2 — + pagehide para iOS/mobile)
+ *  TUXAWALLET — useAutoLock (v3 — lee autoLockMinutes del store)
  * ============================================================================
- *  CAMBIOS v2 (Tier 1 — seguridad):
- *    - AÑADIDO evento `pagehide`. Motivo: iOS Safari (especialmente PWA)
- *      tiene comportamientos que `visibilitychange` no cubre en todos los
- *      casos (apps en background, bfcache). `pagehide` cierra el gap.
- *    - Sigue escuchando: activity events + visibilitychange (ya presentes).
+ *  CAMBIOS v3 (Tier 2):
+ *    - Lee `autoLockMinutes` del store (en vez de recibir parámetro).
+ *    - Si autoLockMinutes es null/0 → NO arma timer ni handlers (auto-lock
+ *      desactivado). El usuario debe bloquear manualmente.
+ *    - Reacciona a cambios de autoLockMinutes en runtime: si el usuario
+ *      cambia de 5 min a null, los handlers se desarman; si lo vuelve a
+ *      activar, se arman de nuevo.
  *
- *  Comportamiento: cuando el usuario deja la app por más del timeout,
- *  al volver → lock inmediato. Si vuelve antes → reset del timer.
+ *  USO: llamar sin argumentos desde App.jsx.
  * ============================================================================
  */
 
-export default function useAutoLock(timeoutMinutes = 5) {
+export default function useAutoLock() {
   const navigate = useNavigate();
   const location = useLocation();
   const isUnlocked = useWalletStore((state) => state.isUnlocked);
   const lockWallet = useWalletStore((state) => state.lockWallet);
+  const autoLockMinutes = useWalletStore((state) => state.autoLockMinutes);
 
   const timerRef = useRef(null);
   const hiddenTimeRef = useRef(null);
 
   useEffect(() => {
     if (!isUnlocked) return;
+    // ← NUEVO: auto-lock deshabilitado (null o 0) → no armamos nada
+    if (autoLockMinutes === null || autoLockMinutes === 0) return;
 
-    const timeoutMs = timeoutMinutes * 60 * 1000;
+    const timeoutMs = autoLockMinutes * 60 * 1000;
 
     const handleLock = () => {
       sessionStorage.setItem(
@@ -59,7 +63,7 @@ export default function useAutoLock(timeoutMinutes = 5) {
     };
     events.forEach((event) => window.addEventListener(event, handleActivity));
 
-    // 2) Visibility change (tab switch, minimize, mobile background)
+    // 2) Visibility change
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
         hiddenTimeRef.current = Date.now();
@@ -77,11 +81,7 @@ export default function useAutoLock(timeoutMinutes = 5) {
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
-    // ← NUEVO v2: pagehide (iOS Safari + bfcache)
-    // Cuando el navegador va a "congelar" o descargar la página (pagehide),
-    // guardamos el timestamp. Al volver (pageshow implícito vía re-render),
-    // el visibilitychange manejará el reset/lock. `pagehide` refuerza el
-    // timestamp para casos donde visibilitychange no dispare primero.
+    // 3) pagehide (iOS Safari + bfcache)
     const handlePageHide = () => {
       if (!hiddenTimeRef.current) {
         hiddenTimeRef.current = Date.now();
@@ -97,5 +97,5 @@ export default function useAutoLock(timeoutMinutes = 5) {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('pagehide', handlePageHide);
     };
-  }, [isUnlocked, timeoutMinutes, lockWallet, navigate, location]);
-          }
+  }, [isUnlocked, autoLockMinutes, lockWallet, navigate, location]);
+}
