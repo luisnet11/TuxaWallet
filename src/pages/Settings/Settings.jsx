@@ -12,21 +12,25 @@ import {
   X,
   Download,
   Clock,
+  ShieldCheck,
+  Link2,
 } from 'lucide-react';
 import { useWalletStore } from '../../store/useWalletStore.js';
 import { useAddressBookStore } from '../../store/useAddressBookStore.js';
+import { useProviderPermissionsStore } from '../../store/useProviderPermissionsStore.js';
 import { createBackupFile } from '../../services/backup.service.js';
+import { tuxaProvider } from '../../services/walletProvider.js';
 import AccountAvatar from '../../components/AccountAvatar.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — Settings (v3 — Auto-bloqueo configurable)
+ *  TUXAWALLET — Settings (v4 — paranoid mode + DApps conectadas)
  * ============================================================================
- *  CAMBIOS v3 (Tier 2 — Item 8):
- *    - NUEVA sección "Auto-bloqueo" con opciones 1 / 5 / 15 / 30 min / Nunca.
- *    - "Nunca" requiere confirm() nativo (advertencia fuerte).
- *    - Lee y actualiza `autoLockMinutes` del store.
+ *  CAMBIOS v4 (Tier 2 — Items 9 + 10b):
+ *    - NUEVA sección "Confirmación al Firmar" (toggle requirePasswordOnSign).
+ *    - NUEVA sección "DApps Conectadas" (lista + desconectar individual/todas).
  *
+ *  CAMBIOS v3 (Tier 2 — Item 8): Auto-bloqueo configurable.
  *  CAMBIOS v2 (Tier 1): rate limiting en Reveal Seed.
  * ============================================================================
  */
@@ -56,8 +60,11 @@ export default function Settings() {
     getMnemonicForBackup,
     autoLockMinutes,
     setAutoLockMinutes,
+    requirePasswordOnSign,
+    setRequirePasswordOnSign,
   } = useWalletStore();
   const { contacts } = useAddressBookStore();
+  const connectedDapps = useProviderPermissionsStore((s) => s.connectedDapps);
 
   const [editingIndex, setEditingIndex] = useState(null);
   const [editName, setEditName] = useState('');
@@ -115,7 +122,6 @@ export default function Settings() {
     setFiatCurrency(currency);
   };
 
-  // ← NUEVO Tier 2: cambio de auto-lock con confirm() para "Nunca"
   const handleAutoLockChange = (value) => {
     if (value === null) {
       const confirmed = window.confirm(
@@ -208,12 +214,29 @@ export default function Settings() {
     }
   };
 
+  // ← NUEVO Tier 2 — Item 10b: handlers de DApps
+  const handleDisconnectDapp = (origin) => {
+    if (tuxaProvider) {
+      tuxaProvider.disconnect(origin);
+    }
+  };
+
+  const handleDisconnectAllDapps = () => {
+    const confirmed = window.confirm(
+      '¿Desconectar todas las DApps? Tendrán que volver a solicitar acceso.'
+    );
+    if (!confirmed) return;
+    if (tuxaProvider) {
+      tuxaProvider.disconnectAll();
+    }
+  };
+
   const FIAT_OPTIONS = [
     { id: 'usd', label: 'USD - Dólar Estadounidense' },
     { id: 'eur', label: 'EUR - Euro' },
     { id: 'ves', label: 'VES - Bolívar Venezolano' },
   ];
-
+ 
   return (
     <div className="max-w-md mx-auto min-h-screen bg-gray-950 text-white flex flex-col relative pb-10">
       <header className="p-4 flex items-center space-x-3 bg-gray-950 z-10 sticky top-0 border-b border-white/5">
@@ -356,7 +379,7 @@ export default function Settings() {
           </div>
         </section>
 
-        {/* SECCIÓN 4: AUTO-BLOQUEO (NEW Tier 2) */}
+        {/* SECCIÓN 4: AUTO-BLOQUEO */}
         <section className="mb-8">
           <div className="flex items-center space-x-2 mb-4">
             <Clock size={18} className="text-purple-400" />
@@ -388,10 +411,7 @@ export default function Settings() {
             </div>
             {autoLockMinutes === null && (
               <div className="mt-3 flex items-start space-x-2 bg-yellow-500/10 border border-yellow-500/20 p-2 rounded-lg">
-                <AlertTriangle
-                  size={14}
-                  className="text-yellow-400 shrink-0 mt-0.5"
-                />
+                <AlertTriangle size={14} className="text-yellow-400 shrink-0 mt-0.5" />
                 <p className="text-[11px] text-yellow-200">
                   Auto-bloqueo desactivado. La billetera solo se bloqueará manualmente.
                 </p>
@@ -400,7 +420,110 @@ export default function Settings() {
           </div>
         </section>
 
-        {/* SECCIÓN 5: RESPALDO DE BILLETERA */}
+        {/* SECCIÓN 5: CONFIRMACIÓN AL FIRMAR (NEW Tier 2) */}
+        <section className="mb-8">
+          <div className="flex items-center space-x-2 mb-4">
+            <ShieldCheck size={18} className="text-yellow-400" />
+            <h2 className="text-sm font-bold text-gray-300 uppercase tracking-wider">
+              Confirmación al Firmar
+            </h2>
+          </div>
+          <div className="bg-gray-900 border border-white/5 rounded-2xl p-4">
+            <button
+              onClick={() => setRequirePasswordOnSign(!requirePasswordOnSign)}
+              className={`w-full flex items-center justify-between p-3 rounded-xl transition-colors ${
+                requirePasswordOnSign
+                  ? 'bg-yellow-600/20 border border-yellow-500/30 text-white'
+                  : 'bg-gray-950 text-gray-400 hover:bg-gray-800'
+              }`}
+            >
+              <div className="text-left flex-1">
+                <p className="text-sm font-medium">Modo seguro</p>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  Requiere contraseña en cada firma o envío
+                </p>
+              </div>
+              <div
+                className={`w-12 h-6 rounded-full transition-colors flex items-center px-1 shrink-0 ${
+                  requirePasswordOnSign ? 'bg-yellow-500' : 'bg-gray-700'
+                }`}
+              >
+                <div
+                  className={`w-4 h-4 rounded-full bg-white transition-transform ${
+                    requirePasswordOnSign ? 'translate-x-6' : ''
+                  }`}
+                />
+              </div>
+            </button>
+            {requirePasswordOnSign && (
+              <div className="mt-3 flex items-start space-x-2 bg-yellow-500/10 border border-yellow-500/20 p-2 rounded-lg">
+                <AlertTriangle size={14} className="text-yellow-400 shrink-0 mt-0.5" />
+                <p className="text-[11px] text-yellow-200">
+                  Cada firma o envío requerirá tu contraseña maestra.
+                </p>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* SECCIÓN 6: DAPPS CONECTADAS (NEW Tier 2) */}
+        <section className="mb-8">
+          <div className="flex items-center space-x-2 mb-4">
+            <Link2 size={18} className="text-blue-400" />
+            <h2 className="text-sm font-bold text-gray-300 uppercase tracking-wider">
+              DApps Conectadas
+            </h2>
+          </div>
+          <div className="bg-gray-900 border border-white/5 rounded-2xl p-4">
+            {connectedDapps.length === 0 ? (
+              <p className="text-xs text-gray-500 text-center py-4">
+                No hay DApps conectadas.
+              </p>
+            ) : (
+              <>
+                <div className="space-y-2">
+                  {connectedDapps.map((dapp) => (
+                    <div
+                      key={dapp.origin}
+                      className="flex items-center justify-between p-3 bg-gray-950 rounded-xl"
+                    >
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-white truncate">
+                          {dapp.origin}
+                        </p>
+                        <p className="text-[10px] text-gray-500">
+                          Conectada desde{' '}
+                          {new Date(dapp.connectedAt).toLocaleTimeString('es-ES', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </p>
+                      </div>
+                      <button
+                        onClick={() => handleDisconnectDapp(dapp.origin)}
+                        className="p-2 text-red-400 hover:bg-red-500/10 rounded-lg shrink-0"
+                        aria-label="Desconectar"
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                <button
+                  onClick={handleDisconnectAllDapps}
+                  className="w-full mt-3 bg-red-600/20 hover:bg-red-600/30 text-red-400 font-bold py-2 rounded-lg text-xs transition-colors"
+                >
+                  Desconectar todas
+                </button>
+              </>
+            )}
+            <p className="text-[10px] text-gray-500 mt-3 leading-tight">
+              Los permisos expiran automáticamente a los 30 minutos de conectados.
+            </p>
+          </div>
+        </section>
+
+        {/* SECCIÓN 7: RESPALDO */}
         <section className="mb-8">
           <div className="flex items-center space-x-2 mb-4">
             <Download size={18} className="text-blue-400" />
@@ -439,10 +562,7 @@ export default function Settings() {
             {!revealedMnemonic ? (
               <form onSubmit={handleRevealSeed} className="space-y-4">
                 <div className="flex items-start space-x-2 bg-yellow-500/10 border border-yellow-500/20 p-3 rounded-lg">
-                  <AlertTriangle
-                    size={16}
-                    className="text-yellow-500 shrink-0 mt-0.5"
-                  />
+                  <AlertTriangle size={16} className="text-yellow-500 shrink-0 mt-0.5" />
                   <p className="text-xs text-yellow-200">
                     Asegúrate de estar en un lugar privado. Cualquier persona que vea estas palabras podrá robar tus fondos.
                   </p>
@@ -505,4 +625,4 @@ export default function Settings() {
       )}
     </div>
   );
-                        }  
+} 
