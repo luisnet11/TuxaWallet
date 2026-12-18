@@ -11,6 +11,7 @@ import {
   AlertTriangle,
   X,
   Download,
+  Clock,
 } from 'lucide-react';
 import { useWalletStore } from '../../store/useWalletStore.js';
 import { useAddressBookStore } from '../../store/useAddressBookStore.js';
@@ -19,26 +20,29 @@ import AccountAvatar from '../../components/AccountAvatar.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — Settings (v2 — rate limiting en Reveal Seed)
+ *  TUXAWALLET — Settings (v3 — Auto-bloqueo configurable)
  * ============================================================================
- *  CAMBIOS v2 (Tier 1 — seguridad):
- *    - RATE LIMITING en "Revelar Frase Semilla": 3 intentos fallidos → 5 min
- *      de bloqueo. Keys propias (tuxa_seed_*) independientes de las de
- *      unlock (tuxa_*). Motivo: exponer la semilla expone TODOS los fondos,
- *      es más sensible que un unlock temporal → límite más estricto.
- *    - Countdown visible al usuario durante el bloqueo.
- *    - El botón "Revelar Frase Semilla" queda deshabilitado durante lockout.
+ *  CAMBIOS v3 (Tier 2 — Item 8):
+ *    - NUEVA sección "Auto-bloqueo" con opciones 1 / 5 / 15 / 30 min / Nunca.
+ *    - "Nunca" requiere confirm() nativo (advertencia fuerte).
+ *    - Lee y actualiza `autoLockMinutes` del store.
  *
- *  SEGURIDAD:
- *    - No loguea la contraseña ni la semilla en console.
- *    - Higiene: limpia password del state al cerrar modal.
+ *  CAMBIOS v2 (Tier 1): rate limiting en Reveal Seed.
  * ============================================================================
  */
 
 const MAX_SEED_ATTEMPTS = 3;
-const SEED_LOCKOUT_MS = 5 * 60 * 1000; // 5 minutos
+const SEED_LOCKOUT_MS = 5 * 60 * 1000;
 const SEED_LOCKOUT_KEY = 'tuxa_seed_lockout_until';
 const SEED_ATTEMPTS_KEY = 'tuxa_seed_failed_attempts';
+
+const AUTO_LOCK_OPTIONS = [
+  { value: 1, label: '1 minuto' },
+  { value: 5, label: '5 minutos (recomendado)' },
+  { value: 15, label: '15 minutos' },
+  { value: 30, label: '30 minutos' },
+  { value: null, label: 'Nunca (no recomendado)' },
+];
 
 export default function Settings() {
   const navigate = useNavigate();
@@ -50,6 +54,8 @@ export default function Settings() {
     fiatCurrency,
     setFiatCurrency,
     getMnemonicForBackup,
+    autoLockMinutes,
+    setAutoLockMinutes,
   } = useWalletStore();
   const { contacts } = useAddressBookStore();
 
@@ -63,12 +69,10 @@ export default function Settings() {
   const [revealedMnemonic, setRevealedMnemonic] = useState('');
   const [isVerifying, setIsVerifying] = useState(false);
 
-  // ← NUEVO v2: rate limiting state
   const [seedFailedAttempts, setSeedFailedAttempts] = useState(0);
   const [seedLockoutUntil, setSeedLockoutUntil] = useState(0);
   const [seedTimeLeft, setSeedTimeLeft] = useState(0);
 
-  // ← NUEVO v2: hidratar lockout desde localStorage al montar
   useEffect(() => {
     const storedLockout = localStorage.getItem(SEED_LOCKOUT_KEY);
     const storedAttempts = localStorage.getItem(SEED_ATTEMPTS_KEY);
@@ -80,7 +84,6 @@ export default function Settings() {
     }
   }, []);
 
-  // ← NUEVO v2: countdown del lockout
   useEffect(() => {
     if (seedLockoutUntil <= Date.now()) return;
     const interval = setInterval(() => {
@@ -112,7 +115,17 @@ export default function Settings() {
     setFiatCurrency(currency);
   };
 
-  // ← CAMBIO v2: rate limiting
+  // ← NUEVO Tier 2: cambio de auto-lock con confirm() para "Nunca"
+  const handleAutoLockChange = (value) => {
+    if (value === null) {
+      const confirmed = window.confirm(
+        '⚠️ ADVERTENCIA\n\nCon "Nunca", la billetera NO se bloqueará automáticamente por inactividad.\n\nCualquier persona con acceso a tu dispositivo podrá ver y usar tus fondos.\n\n¿Estás seguro?'
+      );
+      if (!confirmed) return;
+    }
+    setAutoLockMinutes(value);
+  };
+
   const handleRevealSeed = async (e) => {
     e.preventDefault();
     setSeedError('');
@@ -123,7 +136,6 @@ export default function Settings() {
       const mnemonic = await getMnemonicForBackup(password);
       setRevealedMnemonic(mnemonic);
       setPassword('');
-      // Reset contadores al éxito
       setSeedFailedAttempts(0);
       localStorage.removeItem(SEED_LOCKOUT_KEY);
       localStorage.removeItem(SEED_ATTEMPTS_KEY);
@@ -137,9 +149,7 @@ export default function Settings() {
         setSeedLockoutUntil(unlockTime);
         setSeedTimeLeft(Math.floor(SEED_LOCKOUT_MS / 1000));
         localStorage.setItem(SEED_LOCKOUT_KEY, String(unlockTime));
-        setSeedError(
-          'Demasiados intentos fallidos. Por seguridad, espera 5 minutos.'
-        );
+        setSeedError('Demasiados intentos fallidos. Por seguridad, espera 5 minutos.');
       } else {
         setSeedError(
           `Contraseña incorrecta. ${MAX_SEED_ATTEMPTS - newAttempts} intento(s) restante(s).`
@@ -158,9 +168,7 @@ export default function Settings() {
   };
 
   const handleExportBackup = async () => {
-    const pwd = prompt(
-      'Crea una contraseña segura para cifrar el archivo de respaldo:'
-    );
+    const pwd = prompt('Crea una contraseña segura para cifrar el archivo de respaldo:');
     if (!pwd) return;
 
     try {
@@ -169,9 +177,7 @@ export default function Settings() {
 
       const mnemonic = walletState.mnemonicSession;
       if (!mnemonic) {
-        throw new Error(
-          'No se pudo acceder a la semilla. Vuelve a desbloquear la billetera.'
-        );
+        throw new Error('No se pudo acceder a la semilla. Vuelve a desbloquear la billetera.');
       }
 
       const dataToBackup = {
@@ -350,7 +356,51 @@ export default function Settings() {
           </div>
         </section>
 
-        {/* SECCIÓN 4: RESPALDO DE BILLETERA */}
+        {/* SECCIÓN 4: AUTO-BLOQUEO (NEW Tier 2) */}
+        <section className="mb-8">
+          <div className="flex items-center space-x-2 mb-4">
+            <Clock size={18} className="text-purple-400" />
+            <h2 className="text-sm font-bold text-gray-300 uppercase tracking-wider">
+              Auto-bloqueo
+            </h2>
+          </div>
+          <div className="bg-gray-900 border border-white/5 rounded-2xl p-4">
+            <p className="text-xs text-gray-400 mb-3">
+              Tiempo de inactividad antes de bloquear la billetera automáticamente.
+            </p>
+            <div className="space-y-2">
+              {AUTO_LOCK_OPTIONS.map((opt) => (
+                <button
+                  key={String(opt.value)}
+                  onClick={() => handleAutoLockChange(opt.value)}
+                  className={`w-full flex items-center justify-between p-3 rounded-xl transition-colors ${
+                    autoLockMinutes === opt.value
+                      ? 'bg-purple-600/20 border border-purple-500/30 text-white'
+                      : 'bg-gray-950 text-gray-400 hover:bg-gray-800'
+                  }`}
+                >
+                  <span className="text-sm">{opt.label}</span>
+                  {autoLockMinutes === opt.value && (
+                    <Check size={16} className="text-purple-400" />
+                  )}
+                </button>
+              ))}
+            </div>
+            {autoLockMinutes === null && (
+              <div className="mt-3 flex items-start space-x-2 bg-yellow-500/10 border border-yellow-500/20 p-2 rounded-lg">
+                <AlertTriangle
+                  size={14}
+                  className="text-yellow-400 shrink-0 mt-0.5"
+                />
+                <p className="text-[11px] text-yellow-200">
+                  Auto-bloqueo desactivado. La billetera solo se bloqueará manualmente.
+                </p>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* SECCIÓN 5: RESPALDO DE BILLETERA */}
         <section className="mb-8">
           <div className="flex items-center space-x-2 mb-4">
             <Download size={18} className="text-blue-400" />
@@ -455,4 +505,4 @@ export default function Settings() {
       )}
     </div>
   );
-}
+                        }  
