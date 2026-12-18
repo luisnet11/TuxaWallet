@@ -16,33 +16,16 @@ import TokenIcon from './TokenIcon.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — Modal de Detalles de Transacción (v5 — signo `<` + counterparty)
+ *  TUXAWALLET — Modal de Detalles de Transacción (v6 — Etapa 2 DApp fields)
  * ============================================================================
- *  Archivo:   src/components/TransactionDetailModal.jsx
- *  Propósito: Mostrar la tx normalizada con jerarquía clara:
+ *  CAMBIOS v6 (Etapa 2):
+ *    - NUEVA fila "DApp" en Resumen (solo si tx.dappName existe). Muestra
+ *      nombre de la DApp + logo pequeño (si hay).
+ *    - "Tipo" usa `dappAction` cuando es DApp (ej. "Swap", "Approve").
+ *    - Counterparty en De/Para usa dappName cuando aplica (en vez de address).
  *
- *    1) CABECERA      → estado + monto principal del token movido (NO gas)
- *    2) RESUMEN       → tipo semántico + token + contrato + monto + De/Para
- *    3) COSTO DE RED  → gasUsed * gasPrice explícito
- *    4) DATOS TÉCNICOS→ bloque, confirmaciones, gas, nonce, hash (con copy)
- *    + BOTÓN inferior "Ver en el Explorador"
- *
- *  CAMBIOS v5 (pulido UX):
- *    - Signo del monto: usa helper `getAmountSign` (sin signo si es "0" o
- *      si empieza con "<"). Evita "-0 ETH" y "-<0.00000001 NEAR".
- *    - De/Para usan `counterpartyFrom`/`counterpartyTo` (fallback a
- *      tx.from/tx.to si es tx vieja en caché sin los campos nuevos).
- *      Esto arregla el bug semántico: en ERC-20 el destinatario real está
- *      en transfers[0].to, no en tx.to (que es el contrato del token).
- *
- *  CAMBIOS v4: sin signo cuando amount === "0".
- *  CAMBIOS v3: tipo semántico, fila Contrato, lookup libreta en De/Para.
- *
- *  CONFIRMACIONES:
- *    - getBlockNumber() al abrir el modal (caché global 30s).
- *
- *  SEGURIDAD:
- *    - Copy buttons usan navigator.clipboard.writeText con feedback visual.
+ *  CAMBIOS v5 (pulido): signo condicional, counterparty real, tipo semántico.
+ *  CAMBIOS v4: fix "-0 ETH" (sin signo si amount === "0").
  * ============================================================================
  */
 
@@ -80,11 +63,6 @@ const gweiFromWei = (weiStr) => {
   }
 };
 
-/**
- * ← NUEVO: devuelve el signo correcto para el monto.
- *   - Sin signo si es "0" o si empieza con "<" (evita "-0" y "-<0.0000...").
- *   - "-" out / "+" in / "±" self.
- */
 function getAmountSign(amount, direction) {
   if (!amount) return '';
   if (amount === '0') return '';
@@ -96,6 +74,11 @@ function getAmountSign(amount, direction) {
 }
 
 function getTypeLabel(tx) {
+  // ← NUEVO Etapa 2: si es DApp, usar dappAction
+  if (tx.dappName && tx.dappAction) {
+    return tx.dappAction;
+  }
+
   switch (tx.type) {
     case 'token_send':    return 'Enviar Token (ERC-20)';
     case 'token_receive': return 'Recibir Token (ERC-20)';
@@ -147,12 +130,7 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
   const isPending =
     tx.status === 'ok' && realConfirmations !== null && realConfirmations <= 0;
 
-  const statusLabel = !isSuccess
-    ? 'Fallida'
-    : isPending
-      ? 'Pendiente'
-      : 'Confirmada';
-
+  const statusLabel = !isSuccess ? 'Fallida' : isPending ? 'Pendiente' : 'Confirmada';
   const statusColor = !isSuccess
     ? 'text-red-400'
     : isPending
@@ -164,7 +142,6 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
   const isSwap =
     tx.type === 'swap' && Array.isArray(tx.transfers) && tx.transfers.length >= 2;
 
-  // Costo de red
   const gasUsed = BigInt(tx.gasUsed || '0');
   const gasPrice = BigInt(tx.gasPrice || '0');
   const totalGasWei = gasUsed * gasPrice;
@@ -199,23 +176,20 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
       className="p-1 text-gray-500 hover:text-purple-400 transition-colors"
       aria-label="Copiar"
     >
-      {copied === id ? (
-        <Check size={14} className="text-green-400" />
-      ) : (
-        <Copy size={14} />
-      )}
+      {copied === id ? <Check size={14} className="text-green-400" /> : <Copy size={14} />}
     </button>
   );
 
   const tokenSymbol = tx.symbol || 'ETH';
   const tokenAddress = tx.tokenAddress || null;
 
-  // ← CAMBIO v5: usar counterparty real (fallback a tx.from/tx.to para caché vieja)
   const displayFrom = tx.counterpartyFrom || tx.from;
   const displayTo = tx.counterpartyTo || tx.to;
 
   const fromIsUser = tx.isSender;
   const toIsUser = !tx.isSender;
+
+  // ← NUEVO Etapa 2: si es DApp, el "Para" muestra el nombre de la DApp
   const fromContact = findContactLabel(displayFrom, contacts);
   const toContact = findContactLabel(displayTo, contacts);
   const showFromCopy = !fromIsUser && !!displayFrom;
@@ -244,7 +218,6 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
           </button>
         </div>
 
-        {/* BLOQUE 1 — CABECERA */}
         <div className="text-center mb-6">
           <div className="flex justify-center mb-3">
             <StatusIcon size={44} className={statusColor} />
@@ -257,7 +230,6 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
                 .slice(0, 1)
                 .map((t, i) => (
                   <p key={`in-${i}`} className="text-2xl font-bold text-green-400">
-                    {/* ← FIX: signo condicional (evita "+<0.0000...") */}
                     {getAmountSign(t.amount, 'in')}
                     {t.amount} {t.symbol}
                   </p>
@@ -275,7 +247,6 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
           ) : tx.type === 'approve' ? (
             <p className="text-2xl font-bold text-yellow-400">Acceso permitido</p>
           ) : (
-            /* ← FIX v5: helper getAmountSign (sin signo si "0" o "<") */
             <p className="text-3xl font-bold">
               {getAmountSign(amountRaw, tx.direction)}
               {amountRaw} {tokenSymbol}
@@ -285,7 +256,7 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
           <p className={`text-sm font-bold mt-1 ${statusColor}`}>{statusLabel}</p>
         </div>
 
-        {/* BLOQUE 2 — RESUMEN */}
+        {/* RESUMEN */}
         <div className="bg-gray-950 rounded-2xl p-4 border border-white/5 space-y-3 mb-4 text-sm">
           <p className="text-gray-400 font-bold uppercase tracking-wider text-xs">
             Resumen
@@ -295,6 +266,26 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
             <span className="text-gray-500">Tipo</span>
             <span className="font-bold text-gray-200">{getTypeLabel(tx)}</span>
           </div>
+
+          {/* ← NUEVO Etapa 2: fila DApp (solo si aplica) */}
+          {tx.dappName && (
+            <div className="flex justify-between items-center">
+              <span className="text-gray-500">DApp</span>
+              <div className="flex items-center space-x-2">
+                {tx.dappLogoURI ? (
+                  <img
+                    src={tx.dappLogoURI}
+                    alt={tx.dappName}
+                    className="w-5 h-5 rounded-full object-contain bg-gray-800"
+                    onError={(e) => {
+                      e.currentTarget.style.display = 'none';
+                    }}
+                  />
+                ) : null}
+                <span className="font-medium text-cyan-400">{tx.dappName}</span>
+              </div>
+            </div>
+          )}
 
           {tokenAddress !== null || tokenSymbol === 'ETH' ? (
             <div className="flex justify-between items-center">
@@ -332,7 +323,7 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
             </div>
           )}
 
-          {/* ← CAMBIO v5: usar displayFrom (counterpartyFrom || tx.from) */}
+          {/* De */}
           <div className="flex justify-between items-start">
             <span className="text-gray-500 mt-0.5">De</span>
             <div className="flex items-start space-x-1 text-right">
@@ -350,15 +341,20 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
             </div>
           </div>
 
-          {/* ← CAMBIO v5: usar displayTo (counterpartyTo || tx.to) */}
+          {/* Para */}
           <div className="flex justify-between items-start">
             <span className="text-gray-500 mt-0.5">Para</span>
             <div className="flex items-start space-x-1 text-right">
               <div>
+                {/* ← CAMBIO Etapa 2: si es DApp, mostrar nombre DApp */}
                 <p className="font-medium text-gray-200">
-                  {toIsUser ? 'Tú' : toContact || truncate(displayTo)}
+                  {toIsUser
+                    ? 'Tú'
+                    : tx.dappName
+                      ? tx.dappName
+                      : toContact || truncate(displayTo)}
                 </p>
-                {!toIsUser && toContact && displayTo && (
+                {!toIsUser && (toContact || tx.dappName) && displayTo && (
                   <p className="text-[10px] font-mono text-gray-500 mt-0.5">
                     {truncate(displayTo)}
                   </p>
@@ -369,7 +365,7 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
           </div>
         </div>
 
-        {/* BLOQUE 3 — COSTO DE RED */}
+        {/* COSTO DE RED */}
         <div className="bg-gray-950 rounded-2xl p-4 border border-white/5 space-y-3 mb-4 text-sm">
           <p className="text-gray-400 font-bold uppercase tracking-wider text-xs">
             Costo de Red
@@ -388,16 +384,14 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
           </div>
         </div>
 
-        {/* BLOQUE 4 — DATOS TÉCNICOS */}
+        {/* DATOS TÉCNICOS */}
         <div className="bg-gray-950 rounded-2xl p-4 border border-white/5 space-y-2.5 mb-6 text-xs">
           <p className="text-gray-400 font-bold uppercase tracking-wider">
             Datos Técnicos
           </p>
           <div className="flex justify-between">
             <span className="text-gray-500">Bloque</span>
-            <span className="font-mono text-gray-300">
-              {tx.blockNumber ?? '—'}
-            </span>
+            <span className="font-mono text-gray-300">{tx.blockNumber ?? '—'}</span>
           </div>
           <div className="flex justify-between">
             <span className="text-gray-500">Confirmaciones</span>
@@ -407,9 +401,7 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
           </div>
           <div className="flex justify-between">
             <span className="text-gray-500">Gas Usado</span>
-            <span className="font-mono text-gray-300">
-              {gasUsed.toString()}
-            </span>
+            <span className="font-mono text-gray-300">{gasUsed.toString()}</span>
           </div>
           <div className="flex justify-between">
             <span className="text-gray-500">Precio de Gas</span>
@@ -419,16 +411,12 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
           </div>
           <div className="flex justify-between">
             <span className="text-gray-500">Nonce</span>
-            <span className="font-mono text-gray-300">
-              {tx.nonce ?? '—'}
-            </span>
+            <span className="font-mono text-gray-300">{tx.nonce ?? '—'}</span>
           </div>
           <div className="flex justify-between items-center">
             <span className="text-gray-500">Hash</span>
             <div className="flex items-center space-x-1">
-              <span className="font-mono text-gray-300">
-                {truncate(tx.hash)}
-              </span>
+              <span className="font-mono text-gray-300">{truncate(tx.hash)}</span>
               <CopyBtn text={tx.hash} id="hash" />
             </div>
           </div>
@@ -446,4 +434,4 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
       </div>
     </div>
   );
-}
+                                                               }
