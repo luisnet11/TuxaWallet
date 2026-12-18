@@ -17,33 +17,39 @@ import TokenIcon from '../../components/TokenIcon.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — Importar Token (v3.2 — fix build definitivo)
+ *  TUXAWALLET — Importar Token (v4 — main + community registry)
  * ============================================================================
  *  Archivo:   src/pages/ImportToken/ImportToken.jsx
- *  Propósito: Importar tokens oficiales (fetch desde GitHub) o personalizados
- *             (por dirección de contrato).
+ *  Propósito: Importar tokens oficiales (punteados del main repo + nativos
+ *             Tuxachain del repo tuxa-assets) o personalizados por address.
  *
- *  CAMBIOS v3.2 (fix build definitivo):
- *    - Eliminado el atributo accept del input file. Motivo: los gestores
- *      Android no registran .svg como tipo MIME válido, entonces el picker
- *      no mostraba archivos. Sin accept, el picker muestra todos y la
- *      validación en JS (extension .svg + tamano + sanitizer) filtra.
- *    - JSDoc reescrito: sin menciones a la secuencia de asterisco y barra
- *      que en v3.0 cerraba el comentario antes de tiempo en esbuild.
+ *  CAMBIOS v4 (arquitectura unificada):
+ *    - Fetch en paralelo de AMBOS repositorios:
+ *        · Main (punteados): tokenlist.json directo (metadata completa).
+ *        · Community (nativos Tuxachain): tokenlist.json es índice, hay que
+ *          fetchear tokens/<folder>/token.json para metadata, y construir
+ *          logoURI apuntando al logo.svg del folder vía jsDelivr.
+ *    - Badges visuales distintos:
+ *        · "Puenteado" (azul) — type === 'bridged' (main repo)
+ *        · "Nativo Tuxachain" (morado) — type === 'native' (community repo)
+ *    - Listado único unificado con ambos.
+ *    - Si un repo falla → seguimos con el otro (Promise.allSettled).
  *
- *  CAMBIOS v3 (fix post-Tier1):
- *    - Input file SIN accept para Android.
- *    - handleLogoFileChange lee ArrayBuffer para pasar firstBytes al
- *      sanitizer -> deteccion de binarios (PNG/JPEG renombrados a .svg).
- *    - filteredOfficial reforzado: String(t.name ?? '').toLowerCase()
- *      para no crashear si algun token trae null en un campo.
- *
- *  CAMBIOS v2 (Tier 1 — seguridad):
- *    - SVG upload en vez de URL. data URI base64 en logoURI.
+ *  CAMBIOS v3.2 (fix build): sin accept en input file; JSDoc sin * /.
+ *  CAMBIOS v3: input permisivo para Android; filteredOfficial defensivo.
+ *  CAMBIOS v2: SVG upload en vez de URL; data URI base64 en logoURI.
  * ============================================================================
  */
 
-const TOKEN_LIST_URL = 'https://raw.githubusercontent.com/luisnet11/TuxaWallet/main/tokenlist.json';
+const MAIN_TOKENLIST_URL =
+  'https://raw.githubusercontent.com/luisnet11/TuxaWallet/main/tokenlist.json';
+const COMMUNITY_TOKENLIST_URL =
+  'https://raw.githubusercontent.com/luisnet11/tuxa-assets/main/tokenlist.json';
+const COMMUNITY_TOKEN_BASE =
+  'https://raw.githubusercontent.com/luisnet11/tuxa-assets/main/tokens';
+const COMMUNITY_LOGO_BASE =
+  'https://cdn.jsdelivr.net/gh/luisnet11/tuxa-assets@main/tokens';
+
 const MAX_SVG_FILE_BYTES = 100 * 1024;
 
 export default function ImportToken() {
@@ -52,7 +58,7 @@ export default function ImportToken() {
 
   const [activeTab, setActiveTab] = useState('discover');
 
-  const [officialTokens, setOfficialTokens] = useState([]);
+  const [discoverList, setDiscoverList] = useState([]);
   const [isFetchingList, setIsFetchingList] = useState(false);
   const [listError, setListError] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
@@ -66,28 +72,102 @@ export default function ImportToken() {
   const [logoError, setLogoError] = useState('');
   const fileInputRef = useRef(null);
 
+  // ────────────────────────────────────────────────────────────────────────
+  // Fetch de AMBOS repositorios (main + community) al entrar en Descubrir
+  // ────────────────────────────────────────────────────────────────────────
   useEffect(() => {
-    if (activeTab !== 'discover' || officialTokens.length > 0) return;
-    const fetchList = async () => {
+    if (activeTab !== 'discover' || discoverList.length > 0) return;
+
+    const fetchAll = async () => {
       setIsFetchingList(true);
       setListError('');
+
       try {
-        const res = await fetch(TOKEN_LIST_URL);
-        if (!res.ok) throw new Error('No se pudo cargar la lista oficial');
-        const data = await res.json();
-        setOfficialTokens(data.tokens || []);
+        // Fetch paralelo: main + community index
+        const [mainRes, communityRes] = await Promise.allSettled([
+          fetch(MAIN_TOKENLIST_URL, { cache: 'no-store' }).then((r) =>
+            r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))
+          ),
+          fetch(COMMUNITY_TOKENLIST_URL, { cache: 'no-store' }).then((r) =>
+            r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))
+          ),
+        ]);
+
+        // Main (punteados): metadata completa ya en el JSON
+        let mainTokens = [];
+        if (mainRes.status === 'fulfilled') {
+          const arr = Array.isArray(mainRes.value?.tokens)
+            ? mainRes.value.tokens
+            : [];
+          mainTokens = arr
+            .filter((t) => t?.address && t?.symbol)
+            .map((t) => ({
+              ...t,
+              type: t.type || 'bridged',
+              _source: 'bridged',
+            }));
+        } else {
+          console.warn(
+            '[TuxaWallet] Main tokenlist fetch failed:',
+            mainRes.reason?.message
+          );
+        }
+
+        // Community (nativos Tuxachain): índice + fetch de cada token.json
+        let communityTokens = [];
+        if (communityRes.status === 'fulfilled') {
+          const entries = Array.isArray(communityRes.value?.tokens)
+            ? communityRes.value.tokens
+            : [];
+
+          const metas = await Promise.all(
+            entries.map(async (entry) => {
+              if (!entry?.folder) return null;
+              try {
+                const tokenUrl = `${COMMUNITY_TOKEN_BASE}/${entry.folder}/token.json`;
+                const r = await fetch(tokenUrl, { cache: 'no-store' });
+                if (!r.ok) return null;
+                const meta = await r.json();
+                if (!meta?.address || !meta?.symbol) return null;
+                return {
+                  ...meta,
+                  logoURI: `${COMMUNITY_LOGO_BASE}/${entry.folder}/logo.svg`,
+                  type: meta.type || 'native',
+                  _source: 'native',
+                };
+              } catch {
+                return null;
+              }
+            })
+          );
+          communityTokens = metas.filter(Boolean);
+        } else {
+          console.warn(
+            '[TuxaWallet] Community tokenlist fetch failed:',
+            communityRes.reason?.message
+          );
+        }
+
+        const merged = [...mainTokens, ...communityTokens];
+
+        if (merged.length === 0) {
+          setListError('Error de conexion con los repositorios de tokens.');
+        } else {
+          setDiscoverList(merged);
+        }
       } catch (err) {
         setListError('Error de conexion con el repositorio de tokens.');
       } finally {
         setIsFetchingList(false);
       }
     };
-    fetchList();
-  }, [activeTab]);
 
-  const filteredOfficial = useMemo(() => {
+    fetchAll();
+  }, [activeTab, discoverList.length]);
+
+  const filteredDiscover = useMemo(() => {
     const term = searchTerm.toLowerCase();
-    return officialTokens.filter((t) => {
+    return discoverList.filter((t) => {
       const name = String(t?.name ?? '').toLowerCase();
       const symbol = String(t?.symbol ?? '').toLowerCase();
       const address = String(t?.address ?? '').toLowerCase();
@@ -95,7 +175,7 @@ export default function ImportToken() {
         name.includes(term) || symbol.includes(term) || address.includes(term)
       );
     });
-  }, [officialTokens, searchTerm]);
+  }, [discoverList, searchTerm]);
 
   const fetchCustomToken = async (addr) => {
     if (!isAddress(addr)) return;
@@ -140,7 +220,10 @@ export default function ImportToken() {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!file.name.toLowerCase().endsWith('.svg') && file.type !== 'image/svg+xml') {
+    if (
+      !file.name.toLowerCase().endsWith('.svg') &&
+      file.type !== 'image/svg+xml'
+    ) {
       setLogoError('Solo se admiten archivos .svg.');
       return;
     }
@@ -171,7 +254,7 @@ export default function ImportToken() {
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  const handleImportOfficial = (token) => {
+  const handleImportDiscover = (token) => {
     try {
       addTrackedToken(token);
       navigate('/assets');
@@ -249,7 +332,7 @@ export default function ImportToken() {
               />
               <input
                 type="text"
-                placeholder="Buscar token oficial..."
+                placeholder="Buscar token..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 className="w-full bg-gray-900 border border-white/10 rounded-xl py-3 pl-10 pr-4 text-sm focus:ring-1 focus:ring-purple-500 outline-none"
@@ -266,10 +349,20 @@ export default function ImportToken() {
               <div className="flex justify-center py-10">
                 <div className="w-8 h-8 border-4 border-purple-500 border-t-transparent rounded-full animate-spin"></div>
               </div>
+            ) : filteredDiscover.length === 0 ? (
+              <div className="text-center py-10">
+                <p className="text-gray-500 text-sm">
+                  {searchTerm
+                    ? 'Sin resultados para tu busqueda.'
+                    : 'No hay tokens disponibles.'}
+                </p>
+              </div>
             ) : (
               <div className="space-y-2">
-                {filteredOfficial.map((token) => {
+                {filteredDiscover.map((token) => {
                   const status = getTokenStatus(token.address);
+                  const isBridged = token.type === 'bridged';
+                  const isNativeTuxa = token.type === 'native';
                   return (
                     <div
                       key={token.address}
@@ -283,16 +376,16 @@ export default function ImportToken() {
                           size={40}
                         />
                         <div>
-                          <div className="flex items-center space-x-2">
+                          <div className="flex items-center space-x-2 flex-wrap">
                             <p className="font-bold text-sm">{token.symbol}</p>
-                            {token.type === 'bridged' && (
+                            {isBridged && (
                               <span className="text-[9px] bg-blue-500/20 text-blue-400 px-1.5 py-0.5 rounded">
                                 Puenteado
                               </span>
                             )}
-                            {token.type === 'native' && (
+                            {isNativeTuxa && (
                               <span className="text-[9px] bg-purple-500/20 text-purple-400 px-1.5 py-0.5 rounded">
-                                Nativo
+                                Nativo Tuxachain
                               </span>
                             )}
                           </div>
@@ -303,21 +396,21 @@ export default function ImportToken() {
                       {status === 'tracked' ? (
                         <button
                           disabled
-                          className="px-4 py-2 rounded-xl text-xs font-bold bg-gray-800 text-gray-500 cursor-not-allowed"
+                          className="px-4 py-2 rounded-xl text-xs font-bold bg-gray-800 text-gray-500 cursor-not-allowed shrink-0"
                         >
                           Importado
                         </button>
                       ) : status === 'hidden' ? (
                         <button
-                          onClick={() => handleImportOfficial(token)}
-                          className="px-4 py-2 rounded-xl text-xs font-bold bg-yellow-500/20 text-yellow-400 hover:bg-yellow-500/30 transition-colors flex items-center space-x-1"
+                          onClick={() => handleImportDiscover(token)}
+                          className="px-4 py-2 rounded-xl text-xs font-bold bg-yellow-500/20 text-yellow-400 hover:bg-yellow-500/30 transition-colors flex items-center space-x-1 shrink-0"
                         >
                           Mostrar
                         </button>
                       ) : (
                         <button
-                          onClick={() => handleImportOfficial(token)}
-                          className="px-4 py-2 rounded-xl text-xs font-bold bg-purple-600/20 text-purple-400 hover:bg-purple-600/40 transition-colors"
+                          onClick={() => handleImportDiscover(token)}
+                          className="px-4 py-2 rounded-xl text-xs font-bold bg-purple-600/20 text-purple-400 hover:bg-purple-600/40 transition-colors shrink-0"
                         >
                           Importar
                         </button>
@@ -385,14 +478,20 @@ export default function ImportToken() {
                         size={48}
                       />
                       <div>
-                        <h3 className="font-bold text-lg">{customTokenData.name}</h3>
-                        <p className="text-sm text-gray-400">{customTokenData.symbol}</p>
+                        <h3 className="font-bold text-lg">
+                          {customTokenData.name}
+                        </h3>
+                        <p className="text-sm text-gray-400">
+                          {customTokenData.symbol}
+                        </p>
                       </div>
                     </div>
                     <div className="space-y-2 text-sm border-t border-white/5 pt-4">
                       <div className="flex justify-between">
                         <span className="text-gray-500">Decimales</span>
-                        <span className="font-mono">{customTokenData.decimals}</span>
+                        <span className="font-mono">
+                          {customTokenData.decimals}
+                        </span>
                       </div>
                       <div className="flex justify-between">
                         <span className="text-gray-500">Suministro Total</span>
@@ -413,70 +512,9 @@ export default function ImportToken() {
 
                     {!customLogoDataUri ? (
                       <div className="bg-gray-900 border border-dashed border-gray-700 rounded-xl p-4 text-center">
-                        <Upload size={24} className="mx-auto text-gray-500 mb-2" />
-                        <p className="text-xs text-gray-400 mb-2">
-                          Sube un logo en formato .svg (max. 100 KB)
-                        </p>
-                        {/* Input SIN accept: el picker Android muestra todos los archivos. */}
-                        <input
-                          ref={fileInputRef}
-                          type="file"
-                          onChange={handleLogoFileChange}
-                          className="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-purple-600/20 file:text-purple-400 hover:file:bg-purple-600/40 cursor-pointer"
+                        <Upload
+                          size={24}
+                          className="mx-auto text-gray-500 mb-2"
                         />
-                      </div>
-                    ) : (
-                      <div className="bg-gray-900 border border-white/10 rounded-xl p-4 flex items-center justify-between">
-                        <div className="flex items-center space-x-3">
-                          <img
-                            src={customLogoDataUri}
-                            alt="Logo"
-                            className="w-12 h-12 rounded-full bg-gray-800 object-contain"
-                          />
-                          <p className="text-xs text-green-400">
-                            Logo cargado correctamente
-                          </p>
-                        </div>
-                        <button
-                          onClick={handleRemoveLogo}
-                          className="p-2 text-gray-400 hover:text-red-400 bg-gray-800 rounded-lg"
-                          aria-label="Quitar logo"
-                        >
-                          <X size={16} />
-                        </button>
-                      </div>
-                    )}
-
-                    {logoError && (
-                      <p className="text-xs text-red-400 mt-1 flex items-center gap-1">
-                        <AlertCircle size={12} /> {logoError}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="flex items-start space-x-3 bg-red-500/10 border border-red-500/20 p-3 rounded-xl">
-                    <AlertCircle
-                      size={20}
-                      className="text-red-400 shrink-0 mt-0.5"
-                    />
-                    <p className="text-xs text-red-200">
-                      Asegurate de confiar en el emisor. Cualquiera puede crear un token con el mismo nombre.
-                    </p>
-                  </div>
-
-                  <button
-                    onClick={handleImportCustom}
-                    className="w-full bg-purple-600 hover:bg-purple-500 text-white font-bold py-4 rounded-xl transition-all flex items-center justify-center space-x-2"
-                  >
-                    <CheckCircle2 size={20} />
-                    <span>Importar Token</span>
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-        )}
-      </main>
-    </div>
-  );
-    }
+                        <p className="text-xs text-gray-400 mb-2">
+     
