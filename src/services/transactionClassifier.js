@@ -1,43 +1,48 @@
 /**
  * ============================================================================
- *  TUXAWALLET — Clasificador de Transacciones (v2 — Pipeline P2–P6)
+ *  TUXAWALLET — Clasificador de Transacciones (v3 — Pipeline P1-P6)
  * ============================================================================
  *  Archivo:   src/services/transactionClassifier.js
- *  Propósito: Analizar una tx cruda de Blockscout + sus token-transfers
- *             asociados (ya cruzados por hash) y devolver una clasificación
- *             rica: type, category, direction.
+ *
+ *  CAMBIOS v3 (Etapa 2 — DApps Registry):
+ *    - NUEVO P1: consulta `dappRegistry.service.resolveDapp(tx.to)` al inicio.
+ *      Si es DApp conocida → extrae selector (input.slice(0,10)) y mapea
+ *      kind/label del registry. Enriquece el retorno con campos dapp*.
+ *    - Los campos `dapp*` son null cuando NO es DApp (compat total con UI).
+ *    - P2-P6 sin cambios.
  *
  *  ORDEN DEL PIPELINE:
- *    P2  Bridge      → method contiene bridge/withdrawtonear/deposit, O
- *                       algún transfer con type === 'token_burning'
- *    P3a Swap        → 2+ transfers con uno IN y uno OUT del usuario
- *    P3b Approve     → method contiene approve/allowance
- *    P4  Token P2P   → 1+ transfers (sin ser bridge/swap/approve)
- *    P5  Native P2P  → tx.value > 0n sin transfers
- *    P6  Contract    → tx.input !== '0x' sin regla aplicable
+ *    P1  DApp conocida  → registry lookup por tx.to + selector input
+ *    P2  Bridge         → method/type indica bridge
+ *    P3a Swap           → 2+ transfers in+out del user
+ *    P3b Approve        → method approve/allowance
+ *    P4  Token P2P      → 1+ transfers
+ *    P5  Native P2P     → tx.value > 0
+ *    P6  Contract       → fallback
  *
- *  NOTA: P1 (DApps conocidas) se implementará en Etapa 2 cuando exista
- *        dapps-registry.json. Aquí dejamos el gancho documentado.
- *
- *  COMPATIBILIDAD:
- *    - El campo `type` mantiene los valores que los callers existentes ya
- *      esperan ('send', 'receive', 'token_send', 'token_receive', 'swap',
- *      'approve', 'bridge', 'nft', 'contract', 'unknown').
- *    - Se añaden `category` y `direction` para la UI nueva (píldora +
- *      burbuja del TxIcon).
+ *  RETORNO:
+ *    {
+ *      type, category, direction,        // ← existentes
+ *      dappName, dappLogoURI, dappCategory, dappKind, dappAction  // ← nuevos
+ *    }
  * ============================================================================
  */
 
-/**
- * Clasifica una transacción.
- * @param {object} tx           - Tx cruda de /addresses/{a}/transactions
- * @param {string} userAddress  - Dirección del usuario (checksum o lowercase)
- * @param {Array}  transfersForTx - Token-transfers asociados a esta tx (ya cruzados)
- * @returns {{ type: string, category: string, direction: string }}
- */
+import { resolveDapp } from './dappRegistry.service.js';
+import { DEFAULT_DAPP_KIND } from '../config/dappKinds.config.js';
+
+/** Campos DApp "vacíos" para casos sin DApp. Compartido por spread (inmutable). */
+const NO_DAPP = {
+  dappName: null,
+  dappLogoURI: null,
+  dappCategory: null,
+  dappKind: null,
+  dappAction: null,
+};
+
 export function classifyTransaction(tx, userAddress, transfersForTx = []) {
   if (!tx || !userAddress) {
-    return { type: 'unknown', category: 'contract', direction: 'out' };
+    return { ...NO_DAPP, type: 'unknown', category: 'contract', direction: 'out' };
   }
 
   const user = userAddress.toLowerCase();
@@ -48,94 +53,107 @@ export function classifyTransaction(tx, userAddress, transfersForTx = []) {
   const transfers = Array.isArray(transfersForTx) ? transfersForTx : [];
 
   // ────────────────────────────────────────────────────────────────────────
-  // P2 — BRIDGE (Retiro/Depósito cross-chain a NEAR/Aurora)
+  // P1 — DAPP CONOCIDA (Etapa 2 — Nuevo)
   // ────────────────────────────────────────────────────────────────────────
-  // Caso A: método explícito
+  const dapp = resolveDapp(to);
+  if (dapp) {
+    // Extraer selector (primeros 4 bytes del input)
+    const selector = input.length >= 10 ? input.slice(0, 10) : null;
+    const methodEntry = selector && dapp.methods?.[selector] ? dapp.methods[selector] : null;
+
+    const dappKind = methodEntry?.kind || DEFAULT_DAPP_KIND;
+    const dappAction = methodEntry?.label || 'Interacción';
+
+    // Determinar type/category según kind
+    let type = 'contract';
+    let category = 'dapp';
+    if (dappKind === 'swap') {
+      type = 'swap';
+      category = 'swap';
+    } else if (dappKind === 'approve') {
+      type = 'approve';
+      category = 'dapp';
+    } else if (dappKind === 'bridge') {
+      type = 'bridge';
+      category = 'bridge';
+    }
+
+    // Determinar direction según transfers (IN/OUT/SWAP/OUT)
+    let direction = 'out';
+    if (transfers.length > 0) {
+      const hasIn = transfers.some((t) => (t.to?.hash || t.to || '').toLowerCase() === user);
+      const hasOut = transfers.some((t) => (t.from?.hash || t.from || '').toLowerCase() === user);
+      if (hasIn && hasOut) direction = 'swap';
+      else if (hasIn) direction = 'in';
+      else if (hasOut) direction = 'out';
+    }
+
+    return {
+      type,
+      category,
+      direction,
+      dappName: dapp.name,
+      dappLogoURI: dapp.logoURI || null,
+      dappCategory: dapp.category || null,
+      dappKind,
+      dappAction,
+    };
+  }
+
+  // ────────────────────────────────────────────────────────────────────────
+  // P2 — BRIDGE
+  // ────────────────────────────────────────────────────────────────────────
   if (
     method.includes('withdrawtonear') ||
     method.includes('bridge') ||
     method.includes('deposit')
   ) {
-    return {
-      type: 'bridge',
-      category: 'bridge',
-      direction: from === user ? 'out' : 'in',
-    };
+    return { ...NO_DAPP, type: 'bridge', category: 'bridge', direction: from === user ? 'out' : 'in' };
   }
-  // Caso B: transfer con type 'token_burning' (evidencia de puente)
   if (transfers.some((t) => (t.type || '').toLowerCase() === 'token_burning')) {
-    return {
-      type: 'bridge',
-      category: 'bridge',
-      direction: from === user ? 'out' : 'in',
-    };
+    return { ...NO_DAPP, type: 'bridge', category: 'bridge', direction: from === user ? 'out' : 'in' };
   }
 
   // ────────────────────────────────────────────────────────────────────────
-  // P3a — SWAP (dos movimientos opuestos del usuario en la misma tx)
+  // P3a — SWAP
   // ────────────────────────────────────────────────────────────────────────
   if (transfers.length >= 2) {
-    const hasIn = transfers.some(
-      (t) => (t.to?.hash || t.to || '').toLowerCase() === user
-    );
-    const hasOut = transfers.some(
-      (t) => (t.from?.hash || t.from || '').toLowerCase() === user
-    );
+    const hasIn = transfers.some((t) => (t.to?.hash || t.to || '').toLowerCase() === user);
+    const hasOut = transfers.some((t) => (t.from?.hash || t.from || '').toLowerCase() === user);
     if (hasIn && hasOut) {
-      return { type: 'swap', category: 'swap', direction: 'swap' };
+      return { ...NO_DAPP, type: 'swap', category: 'swap', direction: 'swap' };
     }
   }
 
   // ────────────────────────────────────────────────────────────────────────
-  // P3b — APPROVE (autorización de gasto)
+  // P3b — APPROVE
   // ────────────────────────────────────────────────────────────────────────
   if (method.includes('approve') || method.includes('allowance')) {
-    return {
-      type: 'approve',
-      category: 'dapp',
-      direction: 'out',
-    };
+    return { ...NO_DAPP, type: 'approve', category: 'dapp', direction: 'out' };
   }
 
   // ────────────────────────────────────────────────────────────────────────
-  // P4 — TOKEN P2P (hay token-transfers asociados)
+  // P4 — TOKEN P2P
   // ────────────────────────────────────────────────────────────────────────
   if (transfers.length > 0) {
-    // Detectar NFT (ERC-721 / ERC-1155)
     const isNFT = transfers.some((t) => {
       const tt = (t.token_type || t.token?.type || '').toUpperCase();
       return tt === 'ERC-721' || tt === 'ERC-1155';
     });
     if (isNFT) {
-      return {
-        type: 'nft',
-        category: 'p2p',
-        direction: from === user ? 'out' : 'in',
-      };
+      return { ...NO_DAPP, type: 'nft', category: 'p2p', direction: from === user ? 'out' : 'in' };
     }
 
-    // P2P ERC-20: dirección según si el usuario es emisor o receptor
-    const isIn = transfers.some(
-      (t) => (t.to?.hash || t.to || '').toLowerCase() === user
-    );
-    const isOut = transfers.some(
-      (t) => (t.from?.hash || t.from || '').toLowerCase() === user
-    );
+    const isIn = transfers.some((t) => (t.to?.hash || t.to || '').toLowerCase() === user);
+    const isOut = transfers.some((t) => (t.from?.hash || t.from || '').toLowerCase() === user);
 
-    // Auto-transferencia (from === to === user): usar tx.from para decidir
-    if (isIn && isOut) {
-      return { type: 'token_send', category: 'p2p', direction: 'self' };
-    }
-    if (isOut) {
-      return { type: 'token_send', category: 'p2p', direction: 'out' };
-    }
-    if (isIn) {
-      return { type: 'token_receive', category: 'p2p', direction: 'in' };
-    }
+    if (isIn && isOut) return { ...NO_DAPP, type: 'token_send', category: 'p2p', direction: 'self' };
+    if (isOut) return { ...NO_DAPP, type: 'token_send', category: 'p2p', direction: 'out' };
+    if (isIn) return { ...NO_DAPP, type: 'token_receive', category: 'p2p', direction: 'in' };
   }
 
   // ────────────────────────────────────────────────────────────────────────
-  // P5 — NATIVO P2P (tx.value > 0 sin transfers)
+  // P5 — NATIVO P2P
   // ────────────────────────────────────────────────────────────────────────
   let hasNativeValue = false;
   try {
@@ -145,39 +163,18 @@ export function classifyTransaction(tx, userAddress, transfersForTx = []) {
   }
 
   if (hasNativeValue) {
-    // Self-transfer nativo
     if (from === user && to === user) {
-      return { type: 'send', category: 'p2p', direction: 'self' };
+      return { ...NO_DAPP, type: 'send', category: 'p2p', direction: 'self' };
     }
-    return {
-      type: from === user ? 'send' : 'receive',
-      category: 'p2p',
-      direction: from === user ? 'out' : 'in',
-    };
+    return { ...NO_DAPP, type: from === user ? 'send' : 'receive', category: 'p2p', direction: from === user ? 'out' : 'in' };
   }
 
   // ────────────────────────────────────────────────────────────────────────
-  // P6 — FALLBACK (interacción con contrato sin regla aplicable)
+  // P6 — FALLBACK
   // ────────────────────────────────────────────────────────────────────────
   if (input && input !== '0x') {
-    return { type: 'contract', category: 'contract', direction: 'out' };
+    return { ...NO_DAPP, type: 'contract', category: 'contract', direction: 'out' };
   }
 
-  // Sin transfers, sin value, sin input → desconocido (raro, pero defensivo)
-  return {
-    type: 'unknown',
-    category: 'contract',
-    direction: from === user ? 'out' : 'in',
-  };
+  return { ...NO_DAPP, type: 'unknown', category: 'contract', direction: from === user ? 'out' : 'in' };
 }
-
-/**
- * TODO Fase 2:
- *  - P1: consultar `dappsRegistry.resolveDapp(tx.to)` y, si existe,
- *    mapear `tx.input.slice(0, 10)` (selector) para etiqueta de método
- *    y categoría 'dapp'. Devolver `category: 'dapp'` y un campo extra
- *    `dappName` que la UI use para la píldora.
- *  - El registry se servirá como `public/registry/dapps.json` vía jsDelivr.
- *    Este classifier llamará a `dappsRegistry.resolveDapp(address)` una
- *    vez exista ese servicio.
- */
