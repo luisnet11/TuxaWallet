@@ -10,13 +10,22 @@ import { useWalletStore } from '../../store/useWalletStore.js';
 import { useTransactionStore } from '../../store/useTransactionStore.js';
 import { useAddressBookStore } from '../../store/useAddressBookStore.js';
 import { fetchTransactionHistory } from '../../services/history.service.js';
+import { resolveBubbleFromKind } from '../../config/dappKinds.config.js';
 import TxIcon from '../../components/TxIcon.jsx';
 import TransactionDetailModal from '../../components/TransactionDetailModal.jsx';
 import FilterModal from '../../components/FilterModal.jsx';
 
-/* ---------------------------------------------------------------------------
- * Helpers de presentación
- * ------------------------------------------------------------------------ */
+/**
+ * ============================================================================
+ *  TUXAWALLET — Activities (v5 — Etapa 2 DApps)
+ * ============================================================================
+ *  CAMBIOS v5 (Etapa 2):
+ *    - Si tx tiene dappName → title "${action} en ${name}", pill nombre DApp
+ *      (cyan), bubble según dappKind.
+ *    - Counterparty del row muestra nombre DApp en vez de dirección.
+ *    - TxIcon recibe dappLogoURI (si existe).
+ * ============================================================================
+ */
 
 function getDateGroup(isoString) {
   const date = new Date(isoString);
@@ -34,12 +43,6 @@ function getDateGroup(isoString) {
   });
 }
 
-/**
- * ← NUEVO: devuelve el signo correcto para el monto.
- *   - Sin signo si es "0" o si empieza con "<" (ínfimo, ya se lee claro).
- *   - "-" para out, "+" para in, "±" para self.
- * Motivo: evita "-0 ETH" (bug) y "-<0.00000001 NEAR" (feo).
- */
 function getAmountSign(amount, direction) {
   if (!amount) return '';
   if (amount === '0') return '';
@@ -51,6 +54,10 @@ function getAmountSign(amount, direction) {
 }
 
 function getBubble(tx) {
+  // ← NUEVO Etapa 2: dappKind tiene prioridad
+  if (tx.dappKind) {
+    return resolveBubbleFromKind(tx.dappKind);
+  }
   if (tx.type === 'swap' || tx.category === 'swap') return 'swap';
   if (tx.type === 'bridge' || tx.category === 'bridge') return 'bridge';
   if (tx.type === 'approve') return 'approve';
@@ -62,6 +69,12 @@ function getBubble(tx) {
 }
 
 function getTitle(tx) {
+  // ← NUEVO Etapa 2: si es DApp, título "${action} en ${name}"
+  if (tx.dappName) {
+    const action = tx.dappAction || 'Interacción';
+    return `${action} en ${tx.dappName}`;
+  }
+
   const sym = tx.symbol || 'ETH';
   if (tx.type === 'swap') return 'Swap';
   if (tx.type === 'bridge') {
@@ -74,17 +87,18 @@ function getTitle(tx) {
   if (tx.type === 'contract' || tx.type === 'unknown') {
     return tx.method || 'Interacción';
   }
-  if (tx.type === 'token_send' || tx.type === 'send') {
-    return `Enviar ${sym}`;
-  }
-  if (tx.type === 'token_receive' || tx.type === 'receive') {
-    return `Recibir ${sym}`;
-  }
+  if (tx.type === 'token_send' || tx.type === 'send') return `Enviar ${sym}`;
+  if (tx.type === 'token_receive' || tx.type === 'receive') return `Recibir ${sym}`;
   if (tx.type === 'nft') return 'NFT';
   return tx.method || 'Interacción';
 }
 
 function getPill(tx) {
+  // ← NUEVO Etapa 2: si es DApp, pill con nombre DApp (cyan)
+  if (tx.dappName) {
+    return { label: tx.dappName, cls: 'bg-cyan-500/20 text-cyan-400' };
+  }
+
   if (tx.category === 'swap') {
     return { label: 'Swap', cls: 'bg-orange-500/20 text-orange-400' };
   }
@@ -105,9 +119,7 @@ function getPill(tx) {
 
 function getStatus(tx) {
   if (tx.status !== 'ok') return { label: 'Fallida', cls: 'text-red-400' };
-  if (tx.confirmations === 0) {
-    return { label: 'Pendiente', cls: 'text-yellow-400' };
-  }
+  if (tx.confirmations === 0) return { label: 'Pendiente', cls: 'text-yellow-400' };
   return { label: 'Confirmada', cls: 'text-gray-400' };
 }
 
@@ -117,10 +129,6 @@ function findContactLabel(address, contacts) {
   const c = contacts.find((x) => (x.address || '').toLowerCase() === lower);
   return c?.label || null;
 }
-
-/* ---------------------------------------------------------------------------
- * Componente
- * ------------------------------------------------------------------------ */
 
 export default function Activities() {
   const navigate = useNavigate();
@@ -198,9 +206,7 @@ export default function Activities() {
 
   const groupedTransactions = useMemo(() => {
     const filtered = displayTxs.filter((tx) => {
-      if (filters.status !== 'all' && tx.status !== filters.status) {
-        return false;
-      }
+      if (filters.status !== 'all' && tx.status !== filters.status) return false;
       if (filters.type !== 'all') {
         if (filters.type === 'send' && tx.direction !== 'out') return false;
         if (filters.type === 'receive' && tx.direction !== 'in') return false;
@@ -226,9 +232,7 @@ export default function Activities() {
   const getCustomLogoURI = (tokenAddress) => {
     if (!tokenAddress) return null;
     const lower = tokenAddress.toLowerCase();
-    const t = trackedTokens.find(
-      (x) => (x.address || '').toLowerCase() === lower
-    );
+    const t = trackedTokens.find((x) => (x.address || '').toLowerCase() === lower);
     return t?.logoURI || null;
   };
 
@@ -261,9 +265,7 @@ export default function Activities() {
             <SlidersHorizontal
               size={20}
               className={
-                filters.type !== 'all' || filters.status !== 'all'
-                  ? 'text-purple-400'
-                  : ''
+                filters.type !== 'all' || filters.status !== 'all' ? 'text-purple-400' : ''
               }
             />
             {(filters.type !== 'all' || filters.status !== 'all') && (
@@ -294,17 +296,12 @@ export default function Activities() {
         {isLoading ? (
           <div className="space-y-4">
             {[1, 2, 3, 4, 5].map((i) => (
-              <div
-                key={i}
-                className="h-16 bg-gray-900 animate-pulse rounded-2xl"
-              ></div>
+              <div key={i} className="h-16 bg-gray-900 animate-pulse rounded-2xl"></div>
             ))}
           </div>
         ) : Object.keys(groupedTransactions).length === 0 ? (
           <div className="text-center py-10">
-            <p className="text-gray-500 text-sm">
-              No hay transacciones para mostrar.
-            </p>
+            <p className="text-gray-500 text-sm">No hay transacciones para mostrar.</p>
           </div>
         ) : (
           <div className="space-y-6">
@@ -320,16 +317,23 @@ export default function Activities() {
                     const pill = getPill(tx);
                     const status = getStatus(tx);
 
-                    // ← CAMBIO: usar counterparty real (fallback para txs viejas en caché)
-                    const other = tx.isSender
-                      ? (tx.counterpartyTo || tx.to)
-                      : (tx.counterpartyFrom || tx.from);
-                    const contactLabel = findContactLabel(other, contacts);
-                    const counterpartyDisplay = contactLabel
-                      ? contactLabel
-                      : other
-                        ? `${other.slice(0, 6)}...${other.slice(-4)}`
-                        : 'Desconocido';
+                    // ← CAMBIO Etapa 2: si es DApp, counterparty = nombre de la DApp
+                    let other;
+                    if (tx.dappName) {
+                      other = null; // el nombre de la DApp se usa directo
+                    } else {
+                      other = tx.isSender
+                        ? (tx.counterpartyTo || tx.to)
+                        : (tx.counterpartyFrom || tx.from);
+                    }
+                    const contactLabel = other ? findContactLabel(other, contacts) : null;
+                    const counterpartyDisplay = tx.dappName
+                      ? tx.dappName
+                      : contactLabel
+                        ? contactLabel
+                        : other
+                          ? `${other.slice(0, 6)}...${other.slice(-4)}`
+                          : 'Desconocido';
 
                     const customLogo = getCustomLogoURI(tx.tokenAddress);
 
@@ -353,12 +357,11 @@ export default function Activities() {
                             symbol={tx.symbol}
                             logoURI={customLogo}
                             bubble={bubble}
+                            dappLogoURI={tx.dappLogoURI}
                           />
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center space-x-2">
-                              <p className="font-bold text-sm truncate">
-                                {title}
-                              </p>
+                              <p className="font-bold text-sm truncate">{title}</p>
                               <span
                                 className={`text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0 ${pill.cls}`}
                               >
@@ -377,7 +380,6 @@ export default function Activities() {
                             <>
                               {incoming && (
                                 <p className="font-bold text-sm text-green-400 whitespace-nowrap">
-                                  {/* ← FIX: signo condicional (evita "+<0.0000...") */}
                                   {getAmountSign(incoming.amount, 'in')}
                                   {incoming.amount} {incoming.symbol}
                                 </p>
@@ -394,7 +396,6 @@ export default function Activities() {
                               Acceso permitido
                             </p>
                           ) : (
-                            /* ← FIX CRÍTICO: signo condicional (evita "-0 ETH") */
                             <p
                               className={`font-bold text-sm whitespace-nowrap ${
                                 tx.direction === 'in'
@@ -408,9 +409,7 @@ export default function Activities() {
                               {tx.amount} {tx.symbol}
                             </p>
                           )}
-                          <p className={`text-xs ${status.cls}`}>
-                            {status.label}
-                          </p>
+                          <p className={`text-xs ${status.cls}`}>{status.label}</p>
                         </div>
                       </button>
                     );
@@ -426,9 +425,7 @@ export default function Activities() {
                   disabled={isLoadingMore}
                   className="bg-gray-900 hover:bg-gray-800 text-purple-400 border border-purple-500/20 px-6 py-3 rounded-xl font-bold text-sm transition-colors flex items-center space-x-2 disabled:opacity-50"
                 >
-                  {isLoadingMore ? (
-                    <RefreshCw size={16} className="animate-spin" />
-                  ) : null}
+                  {isLoadingMore ? <RefreshCw size={16} className="animate-spin" /> : null}
                   <span>{isLoadingMore ? 'Cargando...' : 'Cargar más'}</span>
                 </button>
               </div>
@@ -451,4 +448,4 @@ export default function Activities() {
       />
     </div>
   );
-}
+            }
