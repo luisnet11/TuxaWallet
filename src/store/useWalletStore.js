@@ -30,10 +30,16 @@ export const useWalletStore = create(
       hiddenTokens: [],
       pendingTransactions: [],
 
+      // ← NUEVO Tier 2: auto-lock configurable
+      // Valores: 1, 5, 15, 30 (minutos) | null (nunca)
+      autoLockMinutes: 5,
+
       setFiatCurrency: (currency) => set({ fiatCurrency: currency }),
       clearError: () => set({ error: null }),
 
-      // LÓGICA DE RESTAURACIÓN
+      // ← NUEVO Tier 2
+      setAutoLockMinutes: (minutes) => set({ autoLockMinutes: minutes }),
+
       restoreBackup: (backupData) => {
         const state = get();
         
@@ -394,7 +400,9 @@ export const useWalletStore = create(
         fiatCurrency: state.fiatCurrency,
         favoriteTokens: state.favoriteTokens,
         hiddenTokens: state.hiddenTokens,
-        pendingTransactions: state.pendingTransactions
+        pendingTransactions: state.pendingTransactions,
+        // ← NUEVO Tier 2: persistir auto-lock
+        autoLockMinutes: state.autoLockMinutes,
       }),
     }
   )
