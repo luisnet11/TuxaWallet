@@ -25,28 +25,34 @@ export const useWalletStore = create(
       trackedTokens: [],
       pendingWallet: null,
       fiatCurrency: 'usd',
-      
+
       favoriteTokens: [],
       hiddenTokens: [],
       pendingTransactions: [],
 
-      // ← NUEVO Tier 2: auto-lock configurable
-      // Valores: 1, 5, 15, 30 (minutos) | null (nunca)
+      // Tier 2 — Item 8: auto-lock configurable
+      // 1, 5, 15, 30 (minutos) | null (nunca)
       autoLockMinutes: 5,
+
+      // ← NUEVO Tier 2 — Item 9: modo paranoico
+      // Si true, cada firma o envío pide contraseña maestra.
+      requirePasswordOnSign: false,
 
       setFiatCurrency: (currency) => set({ fiatCurrency: currency }),
       clearError: () => set({ error: null }),
-
-      // ← NUEVO Tier 2
       setAutoLockMinutes: (minutes) => set({ autoLockMinutes: minutes }),
+
+      // ← NUEVO Tier 2 — Item 9
+      setRequirePasswordOnSign: (value) =>
+        set({ requirePasswordOnSign: !!value }),
 
       restoreBackup: (backupData) => {
         const state = get();
-        
+
         const mergedTokens = [...state.trackedTokens];
         if (backupData.trackedTokens) {
-          backupData.trackedTokens.forEach(t => {
-            if (!mergedTokens.find(x => x.address.toLowerCase() === t.address.toLowerCase())) {
+          backupData.trackedTokens.forEach((t) => {
+            if (!mergedTokens.find((x) => x.address.toLowerCase() === t.address.toLowerCase())) {
               mergedTokens.push(t);
             }
           });
@@ -75,10 +81,10 @@ export const useWalletStore = create(
             return { error: 'Límite alcanzado: Solo puedes fijar un máximo de 6 tokens favoritos.' };
           }
           return {
-            favoriteTokens: isFav 
-              ? state.favoriteTokens.filter(a => a !== lower) 
+            favoriteTokens: isFav
+              ? state.favoriteTokens.filter((a) => a !== lower)
               : [...state.favoriteTokens, lower],
-            error: null
+            error: null,
           };
         });
       },
@@ -88,23 +94,23 @@ export const useWalletStore = create(
         set((state) => {
           const isHidden = state.hiddenTokens.includes(lower);
           return {
-            hiddenTokens: isHidden 
-              ? state.hiddenTokens.filter(a => a !== lower) 
+            hiddenTokens: isHidden
+              ? state.hiddenTokens.filter((a) => a !== lower)
               : [...state.hiddenTokens, lower],
-            error: null
+            error: null,
           };
         });
       },
 
       addPendingTransaction: (tx) => {
         set((state) => ({
-          pendingTransactions: [...state.pendingTransactions, { ...tx, timestamp: Date.now() }]
+          pendingTransactions: [...state.pendingTransactions, { ...tx, timestamp: Date.now() }],
         }));
       },
 
       removePendingTransaction: (hash) => {
         set((state) => ({
-          pendingTransactions: state.pendingTransactions.filter(tx => tx.hash !== hash)
+          pendingTransactions: state.pendingTransactions.filter((tx) => tx.hash !== hash),
         }));
       },
 
@@ -126,8 +132,11 @@ export const useWalletStore = create(
         const { pendingWallet, mnemonicSession } = get();
         if (pendingWallet && mnemonicSession) {
           set({
-            vaultBlob: pendingWallet, pendingWallet: null, isUnlocked: true,
-            activeAccount: pendingWallet.accounts[0], trackedTokens: DEFAULT_TOKENS,
+            vaultBlob: pendingWallet,
+            pendingWallet: null,
+            isUnlocked: true,
+            activeAccount: pendingWallet.accounts[0],
+            trackedTokens: DEFAULT_TOKENS,
           });
         }
       },
@@ -139,8 +148,12 @@ export const useWalletStore = create(
           const accountsWithNames = vaultBlob.accounts.map((acc, i) => ({ ...acc, name: `Cuenta ${i}` }));
           const updatedBlob = { ...vaultBlob, accounts: accountsWithNames };
           set({
-            vaultBlob: updatedBlob, isUnlocked: true, mnemonicSession: cleanMnemonic,
-            activeAccount: updatedBlob.accounts[0], trackedTokens: DEFAULT_TOKENS, isLoading: false,
+            vaultBlob: updatedBlob,
+            isUnlocked: true,
+            mnemonicSession: cleanMnemonic,
+            activeAccount: updatedBlob.accounts[0],
+            trackedTokens: DEFAULT_TOKENS,
+            isLoading: false,
           });
         } catch (err) {
           set({ isLoading: false, error: err.message });
@@ -154,11 +167,17 @@ export const useWalletStore = create(
         set({ isLoading: true, error: null });
         try {
           const { mnemonic } = await unlockWallet(vaultBlob, password);
-          const accountsWithNames = vaultBlob.accounts.map((acc, i) => ({ ...acc, name: acc.name || `Cuenta ${i}` }));
+          const accountsWithNames = vaultBlob.accounts.map((acc, i) => ({
+            ...acc,
+            name: acc.name || `Cuenta ${i}`,
+          }));
           const updatedBlob = { ...vaultBlob, accounts: accountsWithNames };
           set({
-            vaultBlob: updatedBlob, isUnlocked: true, mnemonicSession: mnemonic,
-            activeAccount: updatedBlob.accounts[0], isLoading: false,
+            vaultBlob: updatedBlob,
+            isUnlocked: true,
+            mnemonicSession: mnemonic,
+            activeAccount: updatedBlob.accounts[0],
+            isLoading: false,
             trackedTokens: trackedTokens && trackedTokens.length > 0 ? trackedTokens : DEFAULT_TOKENS,
           });
           get().syncOfficialTokens();
@@ -168,28 +187,47 @@ export const useWalletStore = create(
         }
       },
 
-      lockWallet: () => set({ isUnlocked: false, mnemonicSession: null, activeAccount: null, error: null }),
+      lockWallet: () =>
+        set({ isUnlocked: false, mnemonicSession: null, activeAccount: null, error: null }),
 
-      resetWallet: () => set({ 
-        vaultBlob: null, isUnlocked: false, mnemonicSession: null, activeAccount: null, 
-        trackedTokens: [], pendingWallet: null, fiatCurrency: 'usd', 
-        favoriteTokens: [], hiddenTokens: [], pendingTransactions: [], error: null 
-      }),
+      resetWallet: () =>
+        set({
+          vaultBlob: null,
+          isUnlocked: false,
+          mnemonicSession: null,
+          activeAccount: null,
+          trackedTokens: [],
+          pendingWallet: null,
+          fiatCurrency: 'usd',
+          favoriteTokens: [],
+          hiddenTokens: [],
+          pendingTransactions: [],
+          error: null,
+        }),
 
       addNewAccount: () => {
         const { vaultBlob, mnemonicSession, isLoading, isUnlocked } = get();
         if (isLoading) return;
-        if (!isUnlocked || !mnemonicSession) { set({ error: 'Billetera bloqueada.' }); return; }
+        if (!isUnlocked || !mnemonicSession) {
+          set({ error: 'Billetera bloqueada.' });
+          return;
+        }
         set({ isLoading: true, error: null });
         try {
           const nextIndex = vaultBlob.accounts.length;
           const updatedBlob = addAccountToWallet(vaultBlob, mnemonicSession, nextIndex);
-          const newAccounts = updatedBlob.accounts.map((acc, i) => ({ ...acc, name: acc.name || `Cuenta ${i}` }));
+          const newAccounts = updatedBlob.accounts.map((acc, i) => ({
+            ...acc,
+            name: acc.name || `Cuenta ${i}`,
+          }));
           set({
             vaultBlob: { ...updatedBlob, accounts: newAccounts },
-            activeAccount: newAccounts[nextIndex], isLoading: false,
+            activeAccount: newAccounts[nextIndex],
+            isLoading: false,
           });
-        } catch (err) { set({ isLoading: false, error: err.message }); }
+        } catch (err) {
+          set({ isLoading: false, error: err.message });
+        }
       },
 
       setActiveAccount: (accountIndex) => {
@@ -201,10 +239,15 @@ export const useWalletStore = create(
       updateAccountName: (accountIndex, newName) => {
         const { vaultBlob, activeAccount } = get();
         if (!vaultBlob) return;
-        const updatedAccounts = vaultBlob.accounts.map(acc => acc.index === accountIndex ? { ...acc, name: newName } : acc);
+        const updatedAccounts = vaultBlob.accounts.map((acc) =>
+          acc.index === accountIndex ? { ...acc, name: newName } : acc
+        );
         set({
           vaultBlob: { ...vaultBlob, accounts: updatedAccounts },
-          activeAccount: activeAccount?.index === accountIndex ? { ...activeAccount, name: newName } : activeAccount
+          activeAccount:
+            activeAccount?.index === accountIndex
+              ? { ...activeAccount, name: newName }
+              : activeAccount,
         });
       },
 
@@ -214,22 +257,30 @@ export const useWalletStore = create(
         try {
           const { mnemonic } = await unlockWallet(vaultBlob, password);
           return mnemonic;
-        } catch (err) { throw new Error('Contraseña incorrecta.'); }
+        } catch (err) {
+          throw new Error('Contraseña incorrecta.');
+        }
       },
 
       addTrackedToken: (tokenData) => {
         const { trackedTokens, hiddenTokens } = get();
         if (hiddenTokens.includes(tokenData.address.toLowerCase())) {
-          set({ hiddenTokens: hiddenTokens.filter(a => a !== tokenData.address.toLowerCase()) });
+          set({
+            hiddenTokens: hiddenTokens.filter((a) => a !== tokenData.address.toLowerCase()),
+          });
         }
-        if (trackedTokens.find(t => t.address.toLowerCase() === tokenData.address.toLowerCase())) {
-          return; 
+        if (
+          trackedTokens.find(
+            (t) => t.address.toLowerCase() === tokenData.address.toLowerCase()
+          )
+        ) {
+          return;
         }
         const isOfficial = !!TOKEN_MAP[tokenData.address.toLowerCase()];
-        const newToken = { 
-          ...tokenData, 
+        const newToken = {
+          ...tokenData,
           verified: isOfficial,
-          logoURI: isOfficial ? null : (tokenData.logoURI || null)
+          logoURI: isOfficial ? null : tokenData.logoURI || null,
         };
         set({ trackedTokens: [...trackedTokens, newToken], error: null });
         return newToken;
@@ -238,7 +289,7 @@ export const useWalletStore = create(
       syncOfficialTokens: () => {
         const { trackedTokens } = get();
         let changed = false;
-        const updatedTokens = trackedTokens.map(t => {
+        const updatedTokens = trackedTokens.map((t) => {
           const isNowOfficial = !!TOKEN_MAP[t.address.toLowerCase()];
           if (isNowOfficial) {
             if (!t.verified || t.logoURI) {
@@ -253,11 +304,11 @@ export const useWalletStore = create(
 
       updateTokenLogo: (address, newLogoURI) => {
         set((state) => ({
-          trackedTokens: state.trackedTokens.map(t => 
-            t.address.toLowerCase() === address.toLowerCase() 
-              ? { ...t, logoURI: newLogoURI.trim() || null } 
+          trackedTokens: state.trackedTokens.map((t) =>
+            t.address.toLowerCase() === address.toLowerCase()
+              ? { ...t, logoURI: newLogoURI.trim() || null }
               : t
-          )
+          ),
         }));
       },
 
@@ -265,7 +316,7 @@ export const useWalletStore = create(
         try {
           const { activeAccount, mnemonicSession, trackedTokens } = get();
           if (!activeAccount || !mnemonicSession) return { feeEth: '0', isFree: true };
-          
+
           const publicClient = getTuxaPublicClient();
           const { privateKey } = deriveAccount(mnemonicSession, activeAccount.index);
           const account = privateKeyToAccount(privateKey);
@@ -274,11 +325,15 @@ export const useWalletStore = create(
           if (isNativeToken(tokenAddress)) {
             txParams.value = parseEther(amount.toString());
           } else {
-            const token = trackedTokens.find(t => t.address === tokenAddress);
+            const token = trackedTokens.find((t) => t.address === tokenAddress);
             if (!token) return { feeEth: '0', isFree: true };
             const parsedAmount = parseUnits(amount.toString(), token.decimals);
             txParams.to = tokenAddress;
-            txParams.data = encodeFunctionData({ abi: ERC20_ABI, functionName: 'transfer', args: [toAddress, parsedAmount] });
+            txParams.data = encodeFunctionData({
+              abi: ERC20_ABI,
+              functionName: 'transfer',
+              args: [toAddress, parsedAmount],
+            });
           }
 
           const gasLimit = await publicClient.estimateGas(txParams);
@@ -286,7 +341,8 @@ export const useWalletStore = create(
           const feeWei = gasLimit * gasPrice;
           const feeEth = formatEther(feeWei);
 
-          if (Number(feeEth) < 0.00001 || gasPrice === 0n) return { feeEth: '0.0000', isFree: true };
+          if (Number(feeEth) < 0.00001 || gasPrice === 0n)
+            return { feeEth: '0.0000', isFree: true };
           return { feeEth: Number(feeEth).toFixed(6), isFree: false };
         } catch (error) {
           return { feeEth: '0.0000', isFree: true };
@@ -294,10 +350,23 @@ export const useWalletStore = create(
       },
 
       sendNativeTransaction: async (toAddress, amountEther, dryRun = false) => {
-        const { isUnlocked, mnemonicSession, activeAccount, isLoading, addPendingTransaction, removePendingTransaction } = get();
+        const {
+          isUnlocked,
+          mnemonicSession,
+          activeAccount,
+          isLoading,
+          addPendingTransaction,
+          removePendingTransaction,
+        } = get();
         if (isLoading) return;
-        if (!isUnlocked || !mnemonicSession) { set({ error: 'Billetera bloqueada.' }); return; }
-        if (!isAddress(toAddress)) { set({ error: 'Dirección inválida.' }); throw new Error('Dirección inválida.'); }
+        if (!isUnlocked || !mnemonicSession) {
+          set({ error: 'Billetera bloqueada.' });
+          return;
+        }
+        if (!isAddress(toAddress)) {
+          set({ error: 'Dirección inválida.' });
+          throw new Error('Dirección inválida.');
+        }
 
         set({ isLoading: true, error: null });
         try {
@@ -306,16 +375,30 @@ export const useWalletStore = create(
           const walletClient = createTuxaWalletClient(account);
           const publicClient = getTuxaPublicClient();
 
-          const baseTx = { to: toAddress, value: parseEther(amountEther), type: 'legacy' };
-          const preparedTx = await publicClient.prepareTransactionRequest({ ...baseTx, account, chain: walletClient.chain });
+          const baseTx = {
+            to: toAddress,
+            value: parseEther(amountEther),
+            type: 'legacy',
+          };
+          const preparedTx = await publicClient.prepareTransactionRequest({
+            ...baseTx,
+            account,
+            chain: walletClient.chain,
+          });
 
           if (dryRun) {
             const signedTx = await walletClient.signTransaction(preparedTx);
             set({ isLoading: false });
-            return { success: true, hash: signedTx, message: `✅ Firma exitosa.` };
+            return { success: true, hash: signedTx, message: '✅ Firma exitosa.' };
           } else {
             const hash = await walletClient.sendTransaction(preparedTx);
-            addPendingTransaction({ hash, type: 'send', amount: amountEther, symbol: 'ETH', to: toAddress });
+            addPendingTransaction({
+              hash,
+              type: 'send',
+              amount: amountEther,
+              symbol: 'ETH',
+              to: toAddress,
+            });
             const receipt = await publicClient.waitForTransactionReceipt({ hash });
             removePendingTransaction(hash);
             const gasUsed = receipt.gasUsed;
@@ -324,25 +407,38 @@ export const useWalletStore = create(
             const feeEth = formatEther(feeWei);
 
             set({ isLoading: false });
-            return { 
-              success: receipt.status === 'success', 
-              hash, 
+            return {
+              success: receipt.status === 'success',
+              hash,
               feeEth: Number(feeEth) < 0.00001 ? '0.0000' : Number(feeEth).toFixed(6),
-              status: receipt.status
+              status: receipt.status,
             };
           }
         } catch (err) {
-          set({ isLoading: false, error: err.shortMessage || err.message || 'Error al enviar transacción.' });
+          set({
+            isLoading: false,
+            error: err.shortMessage || err.message || 'Error al enviar transacción.',
+          });
           throw err;
         }
       },
 
       sendERC20Token: async (tokenAddress, toAddress, amount, dryRun = false) => {
-        const { isUnlocked, mnemonicSession, activeAccount, trackedTokens, addPendingTransaction, removePendingTransaction } = get();
+        const {
+          isUnlocked,
+          mnemonicSession,
+          activeAccount,
+          trackedTokens,
+          addPendingTransaction,
+          removePendingTransaction,
+        } = get();
         if (!isUnlocked || !mnemonicSession) throw new Error('Billetera bloqueada.');
-        if (!isAddress(toAddress)) { set({ error: 'Dirección inválida.' }); throw new Error('Dirección inválida.'); }
+        if (!isAddress(toAddress)) {
+          set({ error: 'Dirección inválida.' });
+          throw new Error('Dirección inválida.');
+        }
 
-        const token = trackedTokens.find(t => t.address === tokenAddress);
+        const token = trackedTokens.find((t) => t.address === tokenAddress);
         if (!token) throw new Error('Token no encontrado.');
 
         set({ isLoading: true, error: null });
@@ -353,16 +449,31 @@ export const useWalletStore = create(
           const publicClient = getTuxaPublicClient();
 
           const parsedAmount = parseUnits(amount, token.decimals);
-          const data = encodeFunctionData({ abi: ERC20_ABI, functionName: 'transfer', args: [toAddress, parsedAmount] });
-          const preparedTx = await publicClient.prepareTransactionRequest({ to: tokenAddress, data, account, type: 'legacy' });
+          const data = encodeFunctionData({
+            abi: ERC20_ABI,
+            functionName: 'transfer',
+            args: [toAddress, parsedAmount],
+          });
+          const preparedTx = await publicClient.prepareTransactionRequest({
+            to: tokenAddress,
+            data,
+            account,
+            type: 'legacy',
+          });
 
           if (dryRun) {
             const signedTx = await walletClient.signTransaction(preparedTx);
             set({ isLoading: false });
-            return { success: true, hash: signedTx, message: `✅ Firma ERC-20 exitosa.` };
+            return { success: true, hash: signedTx, message: '✅ Firma ERC-20 exitosa.' };
           } else {
             const hash = await walletClient.sendTransaction(preparedTx);
-            addPendingTransaction({ hash, type: 'send', amount: amount, symbol: token.symbol, to: toAddress });
+            addPendingTransaction({
+              hash,
+              type: 'send',
+              amount: amount,
+              symbol: token.symbol,
+              to: toAddress,
+            });
             const receipt = await publicClient.waitForTransactionReceipt({ hash });
             removePendingTransaction(hash);
             const gasUsed = receipt.gasUsed;
@@ -371,15 +482,18 @@ export const useWalletStore = create(
             const feeEth = formatEther(feeWei);
 
             set({ isLoading: false });
-            return { 
-              success: receipt.status === 'success', 
-              hash, 
+            return {
+              success: receipt.status === 'success',
+              hash,
               feeEth: Number(feeEth) < 0.00001 ? '0.0000' : Number(feeEth).toFixed(6),
-              status: receipt.status
+              status: receipt.status,
             };
           }
         } catch (err) {
-          set({ isLoading: false, error: err.shortMessage || err.message || 'Error al enviar token.' });
+          set({
+            isLoading: false,
+            error: err.shortMessage || err.message || 'Error al enviar token.',
+          });
           throw err;
         }
       },
@@ -387,22 +501,25 @@ export const useWalletStore = create(
     {
       name: 'tuxawallet-storage',
       storage: createJSONStorage(() => localStorage),
-      version: 1, 
+      version: 1,
       migrate: (persistedState, version) => {
         if (version === 0 && persistedState.trackedTokens) {
-          persistedState.trackedTokens = persistedState.trackedTokens.filter(t => t.address.toLowerCase() !== '0x5a524251df27a25ac6b9964a93e1c23ad692688d');
+          persistedState.trackedTokens = persistedState.trackedTokens.filter(
+            (t) => t.address.toLowerCase() !== '0x5a524251df27a25ac6b9964a93e1c23ad692688d'
+          );
         }
         return persistedState;
       },
-      partialize: (state) => ({ 
-        vaultBlob: state.vaultBlob, 
-        trackedTokens: state.trackedTokens, 
+      partialize: (state) => ({
+        vaultBlob: state.vaultBlob,
+        trackedTokens: state.trackedTokens,
         fiatCurrency: state.fiatCurrency,
         favoriteTokens: state.favoriteTokens,
         hiddenTokens: state.hiddenTokens,
         pendingTransactions: state.pendingTransactions,
-        // ← NUEVO Tier 2: persistir auto-lock
         autoLockMinutes: state.autoLockMinutes,
+        // ← NUEVO Tier 2 — Item 9
+        requirePasswordOnSign: state.requirePasswordOnSign,
       }),
     }
   )
