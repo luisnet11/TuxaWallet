@@ -1,18 +1,11 @@
 /**
  * ============================================================================
- *  TUXAWALLET — Token Registry Hydration Service (v3)
+ *  TUXAWALLET — Token Registry Hydration Service (v3.1)
  * ============================================================================
  *  Archivo:   src/services/tokenRegistry.service.js
  *
- *  CAMBIOS v3 (arquitectura unificada):
- *    - Bridged tokens ahora vienen de `tuxa-assets/bridget-token.json`
- *      (antes: TuxaWallet/tokenlist.json, eliminado del repo main).
- *    - Community index sigue en `tuxa-assets/tokenlist.json`.
- *    - Community per-token metadata sigue en `tuxa-assets/tokens/<folder>/token.json`.
- *    - Sin cambios de comportamiento: rebuild de TOKEN_MAP, preservando native.
- *
  *  FUENTES:
- *    - Bridged: tuxa-assets/bridget-token.json (metadata completa)
+ *    - Bridged: tuxa-assets/bridge-token.json
  *    - Community: tuxa-assets/tokenlist.json (índice) +
  *                 tuxa-assets/tokens/<folder>/token.json (metadata) +
  *                 cdn.jsdelivr.net/.../tokens/<folder>/logo.svg (logo)
@@ -22,7 +15,7 @@
 import { TOKEN_MAP } from '../config/tokens.config.js';
 
 const BRIDGED_TOKENLIST_URL =
-  'https://raw.githubusercontent.com/luisnet11/tuxa-assets/main/bridget-token.json';
+  'https://raw.githubusercontent.com/luisnet11/tuxa-assets/main/bridge-token.json';
 const COMMUNITY_TOKENLIST_URL =
   'https://raw.githubusercontent.com/luisnet11/tuxa-assets/main/tokenlist.json';
 const COMMUNITY_TOKEN_BASE =
@@ -147,4 +140,4 @@ export function hydrateRegistry() {
 
 export function isRegistryHydrated() {
   return hydrated;
-}
+      }
