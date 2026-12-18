@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-route
 import { useWalletStore } from './store/useWalletStore.js';
 import { injectTuxaProvider } from './services/walletProvider.js';
 import { hydrateRegistry, isRegistryHydrated } from './services/tokenRegistry.service.js';
+import { hydrateDappRegistry } from './services/dappRegistry.service.js';
 import useAutoLock from './hooks/useAutoLock.js';
 
 import Welcome from './pages/Welcome/Welcome.jsx';
@@ -35,7 +36,6 @@ function ProtectedRoute({ children }) {
 function AppContent() {
   const { vaultBlob, isUnlocked } = useWalletStore();
 
-  // ← CAMBIO: sin argumento, el hook lee autoLockMinutes del store
   useAutoLock();
 
   return (
@@ -84,6 +84,8 @@ export default function App() {
     hydrateRegistry().then(() => {
       useWalletStore.getState().syncOfficialTokens();
     });
+    // ← NUEVO Etapa 2: hidratar DApp registry (fire-and-forget)
+    hydrateDappRegistry();
   }, []);
 
   useEffect(() => {
