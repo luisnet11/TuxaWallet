@@ -35,7 +35,8 @@ function ProtectedRoute({ children }) {
 function AppContent() {
   const { vaultBlob, isUnlocked } = useWalletStore();
 
-  useAutoLock(5);
+  // ← CAMBIO: sin argumento, el hook lee autoLockMinutes del store
+  useAutoLock();
 
   return (
     <>
@@ -76,25 +77,15 @@ function AppContent() {
 }
 
 export default function App() {
-  // ← NUEVO: suscribimos vaultBlob para el efecto de re-sync
   const vaultBlob = useWalletStore((s) => s.vaultBlob);
 
   useEffect(() => {
     injectTuxaProvider();
-    // ← CAMBIO: hidratar registry (fire-and-forget). Al terminar, sync de
-    // verified flags en trackedTokens (tokens que acaban de ser marcados
-    // oficiales tras la hidratación necesitan que su `verified` se actualice).
     hydrateRegistry().then(() => {
       useWalletStore.getState().syncOfficialTokens();
     });
   }, []);
 
-  // ← NUEVO: si el usuario crea/importa billetera DESPUÉS de que hydrate
-  // haya terminado (ej. ya estaba hidratado de un mount previo, o el
-  // create/import tarda más), re-sync verified flags. Cubre el caso:
-  // - trackedTokens = DEFAULT_TOKENS (sin verified flag) tras import
-  // - hydrate ya completó antes → TOKEN_MAP tiene los 5 punteados
-  // - syncOfficialTokens → marca verified:true en AURORA, wNEAR, USDC, USDT
   useEffect(() => {
     if (vaultBlob && isRegistryHydrated()) {
       useWalletStore.getState().syncOfficialTokens();
