@@ -1,25 +1,53 @@
 import { getAddress } from 'viem';
 import { getTuxaPublicClient, ERC20_ABI } from './viemClient.js';
 
+/**
+ * ============================================================================
+ *  TUXAWALLET — Balances Service (v2 — try/catch en getAddress)
+ * ============================================================================
+ *  CAMBIOS v2 (fix auditoría):
+ *    - FIX: getAddress(address) sin try/catch. Si dirección malformada
+ *      (checksum inválido, formato incorrecto) → excepción no manejada
+ *      que crashaba fetchBalances. En práctica no ocurría (siempre viene
+ *      de activeAccount), pero es defensivo.
+ *    - Ahora: si getAddress falla, retorna entry con status='error' en
+ *      lugar de lanzar. La UI maneja ese estado (muestra "sin datos").
+ * ============================================================================
+ */
+
 const MULTICALL3 = '0xcA11bde05977b3631167028862bE2a173976CA11';
 const FALLBACK_CONCURRENCY = 3;
 let multicallProbe = null;
 
 function hasMulticall3(client) {
   if (!multicallProbe) {
-    multicallProbe = client.getCode({ address: MULTICALL3 })
+    multicallProbe = client
+      .getCode({ address: MULTICALL3 })
       .then((code) => Boolean(code && code !== '0x'))
-      .catch(() => { multicallProbe = null; return false; });
+      .catch(() => {
+        multicallProbe = null;
+        return false;
+      });
   }
   return multicallProbe;
 }
 
 const ok = (value) => ({ status: 'ok', value, error: null });
 const fail = (err) => {
-  const zeroData = typeof err?.walk === 'function' && err.walk((e) => e?.name === 'ContractFunctionZeroDataError');
+  const zeroData =
+    typeof err?.walk === 'function' &&
+    err.walk((e) => e?.name === 'ContractFunctionZeroDataError');
   return zeroData
-    ? { status: 'no-contract', value: null, error: 'No hay contrato en esta dirección' }
-    : { status: 'error', value: null, error: err?.shortMessage || err?.message || 'Error de RPC' };
+    ? {
+        status: 'no-contract',
+        value: null,
+        error: 'No hay contrato en esta dirección',
+      }
+    : {
+        status: 'error',
+        value: null,
+        error: err?.shortMessage || err?.message || 'Error de RPC',
+      };
 };
 
 async function mapLimit(items, limit, fn) {
@@ -31,13 +59,35 @@ async function mapLimit(items, limit, fn) {
       out[i] = await fn(items[i]);
     }
   };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, worker)
+  );
   return out;
 }
 
 export async function fetchBalances(address, tokens) {
+  // ← NUEVO v2: try/catch en getAddress
+  let owner;
+  try {
+    owner = getAddress(address);
+  } catch (err) {
+    const errResult = {
+      status: 'error',
+      value: null,
+      error: 'Dirección inválida',
+    };
+    const emptyTokens = {};
+    (tokens || []).forEach((t) => {
+      emptyTokens[t.address.toLowerCase()] = errResult;
+    });
+    return {
+      native: errResult,
+      tokens: emptyTokens,
+      fetchedAt: Date.now(),
+    };
+  }
+
   const client = getTuxaPublicClient();
-  const owner = getAddress(address);
 
   const nativeP = client.getBalance({ address: owner }).then(ok, fail);
 
@@ -58,7 +108,8 @@ export async function fetchBalances(address, tokens) {
           })),
         });
         tokens.forEach((t, i) => {
-          out[t.address.toLowerCase()] = res[i].status === 'success' ? ok(res[i].result) : fail(res[i].error);
+          out[t.address.toLowerCase()] =
+            res[i].status === 'success' ? ok(res[i].result) : fail(res[i].error);
         });
         return out;
       } catch {
@@ -67,7 +118,14 @@ export async function fetchBalances(address, tokens) {
     }
 
     const items = await mapLimit(tokens, FALLBACK_CONCURRENCY, (t) =>
-      client.readContract({ address: t.address, abi: ERC20_ABI, functionName: 'balanceOf', args: [owner] }).then(ok, fail)
+      client
+        .readContract({
+          address: t.address,
+          abi: ERC20_ABI,
+          functionName: 'balanceOf',
+          args: [owner],
+        })
+        .then(ok, fail)
     );
     tokens.forEach((t, i) => {
       out[t.address.toLowerCase()] = items[i];
