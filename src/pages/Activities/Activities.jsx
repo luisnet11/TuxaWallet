@@ -17,13 +17,13 @@ import FilterModal from '../../components/FilterModal.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — Activities (v5 — Etapa 2 DApps)
+ *  TUXAWALLET — Activities (v5.1 — fix truncado de título DApp)
  * ============================================================================
- *  CAMBIOS v5 (Etapa 2):
- *    - Si tx tiene dappName → title "${action} en ${name}", pill nombre DApp
- *      (cyan), bubble según dappKind.
- *    - Counterparty del row muestra nombre DApp en vez de dirección.
- *    - TxIcon recibe dappLogoURI (si existe).
+ *  CAMBIOS v5.1:
+ *    - getTitle para DApps: solo `dappAction` (sin " en {dappName}").
+ *      Motivo: el título "Interacción en Example DApp" no cabe junto al
+ *      pill (que ya muestra el nombre) → truncado feo. Ahora solo "Interacción".
+ *    - Pill: max-w-[110px] truncate → safety para nombres DApp largos.
  * ============================================================================
  */
 
@@ -54,7 +54,6 @@ function getAmountSign(amount, direction) {
 }
 
 function getBubble(tx) {
-  // ← NUEVO Etapa 2: dappKind tiene prioridad
   if (tx.dappKind) {
     return resolveBubbleFromKind(tx.dappKind);
   }
@@ -69,10 +68,9 @@ function getBubble(tx) {
 }
 
 function getTitle(tx) {
-  // ← NUEVO Etapa 2: si es DApp, título "${action} en ${name}"
+  // ← CAMBIO v5.1: para DApps solo la acción (pill ya muestra el nombre DApp)
   if (tx.dappName) {
-    const action = tx.dappAction || 'Interacción';
-    return `${action} en ${tx.dappName}`;
+    return tx.dappAction || 'Interacción';
   }
 
   const sym = tx.symbol || 'ETH';
@@ -94,7 +92,6 @@ function getTitle(tx) {
 }
 
 function getPill(tx) {
-  // ← NUEVO Etapa 2: si es DApp, pill con nombre DApp (cyan)
   if (tx.dappName) {
     return { label: tx.dappName, cls: 'bg-cyan-500/20 text-cyan-400' };
   }
@@ -235,7 +232,7 @@ export default function Activities() {
     const t = trackedTokens.find((x) => (x.address || '').toLowerCase() === lower);
     return t?.logoURI || null;
   };
-
+  
   return (
     <div className="max-w-md mx-auto min-h-screen bg-gray-950 text-white flex flex-col relative pb-10">
       <header className="p-4 flex items-center justify-between bg-gray-950 z-20 sticky top-0 border-b border-white/5">
@@ -317,10 +314,9 @@ export default function Activities() {
                     const pill = getPill(tx);
                     const status = getStatus(tx);
 
-                    // ← CAMBIO Etapa 2: si es DApp, counterparty = nombre de la DApp
                     let other;
                     if (tx.dappName) {
-                      other = null; // el nombre de la DApp se usa directo
+                      other = null;
                     } else {
                       other = tx.isSender
                         ? (tx.counterpartyTo || tx.to)
@@ -362,8 +358,9 @@ export default function Activities() {
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center space-x-2">
                               <p className="font-bold text-sm truncate">{title}</p>
+                              {/* ← CAMBIO v5.1: max-w-[110px] + truncate para safety */}
                               <span
-                                className={`text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0 ${pill.cls}`}
+                                className={`text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0 max-w-[110px] truncate ${pill.cls}`}
                               >
                                 {pill.label}
                               </span>
@@ -448,4 +445,4 @@ export default function Activities() {
       />
     </div>
   );
-            }
+}
