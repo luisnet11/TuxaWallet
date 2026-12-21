@@ -189,6 +189,16 @@ function TokenDetailContent() {
     return <Navigate to="/dashboard" replace />;
   }
   
+  // ← NUEVO: lookup de logo custom (misma lógica que Activities.jsx)
+  const getCustomLogoURI = (tokenAddress) => {
+    if (!tokenAddress) return null;
+    const lower = tokenAddress.toLowerCase();
+    const t = trackedTokens.find(
+      (x) => (x.address || '').toLowerCase() === lower
+    );
+    return t?.logoURI || null;
+  };
+
   return (
     <div className="max-w-md mx-auto min-h-screen bg-gray-950 text-white flex flex-col relative pb-24">
       <header className="p-4 flex items-center justify-between bg-gray-950 z-10 sticky top-0 border-b border-white/5">
@@ -385,7 +395,8 @@ function TokenDetailContent() {
                 activities.map((tx, index) => {
                   const bubble = getBubble(tx);
                   const title = getTxTitle(tx);
-                  const customLogo = null;
+                  // ← FIX: lookup real de logo custom (antes hardcoded null)
+                  const customLogo = getCustomLogoURI(tx.tokenAddress);
                   const other = tx.isSender
                     ? (tx.counterpartyTo || tx.to)
                     : (tx.counterpartyFrom || tx.from);
