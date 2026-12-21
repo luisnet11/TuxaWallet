@@ -1,29 +1,19 @@
 /**
  * ============================================================================
- *  TUXAWALLET — Configuración de Tokens (JSON-only architecture)
+ *  TUXAWALLET — Configuración de Tokens (JSON-only + LEGACY_ETH_ERC20)
  * ============================================================================
  *  Archivo:   src/config/tokens.config.js
  *
- *  ARQUITECTURA:
- *    - Fuente de verdad ÚNICA: los dos JSONs remotos
- *        · Punteados: https://raw.githubusercontent.com/luisnet11/TuxaWallet/main/tokenlist.json
- *        · Nativos Tuxachain: https://raw.githubusercontent.com/luisnet11/tuxa-assets/main/tokenlist.json
- *    - La hidratación la hace `src/services/tokenRegistry.service.js` al
- *      montar la app (llamada desde App.jsx). Al terminar, TOKEN_MAP se
- *      reconstruye completo desde los JSONs.
- *
- *  QUÉ SE MANTIENE HARDCODED (por diseño):
- *    - `native` (ETH): es el gas token de la cadena, no es un ERC-20, no
- *      aparece en los JSONs. Necesita coingeckoId='ethereum' para precio.
- *    - `DEFAULT_TOKENS`: feature de inicialización — los 4 tokens que se
- *      añaden a `trackedTokens` de un usuario nuevo. NO es registry lookup.
- *
- *  REGLA PARA EL MANTENEDOR:
- *    Para añadir un punteado → editar SOLO tokenlist.json (main repo).
- *    Para añadir un nativo Tuxachain → crear carpeta en tuxa-assets.
- *    NO editar este archivo.
+ *  CAMBIOS v2 (fix auditoría):
+ *    - NUEVO: export LEGACY_ETH_ERC20. Constante usada en 3 lugares para
+ *      filtrar un token legacy que se añadió por bug en versiones antiguas.
+ *      Antes estaba hardcoded en useBalances.js, Dashboard.jsx y Assets.jsx.
  * ============================================================================
  */
+
+// ← NUEVO: token legacy que algunos usuarios pueden tener en trackedTokens
+// por bugs de versiones antiguas. Se filtra en UI y balances.
+export const LEGACY_ETH_ERC20 = '0x5a524251df27a25ac6b9964a93e1c23ad692688d';
 
 // Solo native en bootstrap. El resto se hidrata desde JSON al arrancar.
 export const TOKEN_MAP = {
