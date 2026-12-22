@@ -1,19 +1,17 @@
 /**
  * ============================================================================
- *  TUXAWALLET — Token Service (v2 — fix race condition hydrate)
+ *  TUXAWALLET — Token Service (v3 — disk cache de precios para offline)
  * ============================================================================
  *  Archivo:   src/services/token.service.js
  *
- *  CAMBIOS v2 (fix precios faltantes):
- *    - NUEVO: `await ensureRegistry()` al inicio de fetchTokenPrices,
- *      fetchTokenStats y fetchTokenChart.
- *    - Motivo: estos métodos leían TOKEN_MAP síncronamente. Si el Dashboard
- *      monta antes de que hydrateRegistry() termine (típico: ~500ms), solo
- *      native (ETH) tiene coingeckoId → los demás precios salen sin datos.
- *    - Fix: si aún no está hidratado, esperar. La primera llamada tarda
- *      ~500ms extra pero trae TODOS los IDs. Después, cache + hydrated=true.
- *    - Si hydrate falla (offline), ensureRegistry retorna sin bloquear y
- *      los precios quedan solo para native (comportamiento degradado).
+ *  CAMBIOS v3:
+ *    - NUEVO: disk cache de precios en localStorage (por fiat). Antes al
+ *      reload offline se perdía el precio y el "Saldo Total" quedaba en
+ *      $0.00. Ahora: si fetch falla, usa último precio conocido (hasta 7
+ *      días de antigüedad).
+ *
+ *  CAMBIOS v2 (fix race condition hydrate):
+ *    - ensureRegistry() antes de leer TOKEN_MAP.
  * ============================================================================
  */
 
@@ -25,12 +23,41 @@ const CACHE_TTL_MS = 60 * 1000;
 const RETRY_DELAY_MS = 2000;
 const MAX_RETRIES = 2;
 
+// ← NUEVO: disk cache para offline
+const PRICE_DISK_PREFIX = 'tuxa_price_cache_';
+const PRICE_DISK_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 días
+
+function getPriceDiskKey(fiat) {
+  return `${PRICE_DISK_PREFIX}${fiat}_v1`;
+}
+
+function loadPricesFromDisk(fiat) {
+  try {
+    const raw = localStorage.getItem(getPriceDiskKey(fiat));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || !parsed.data) return null;
+    const age = Date.now() - (parsed.timestamp || 0);
+    if (age > PRICE_DISK_MAX_AGE_MS) return null;
+    return parsed.data;
+  } catch {
+    return null;
+  }
+}
+
+function savePricesToDisk(fiat, data) {
+  try {
+    localStorage.setItem(
+      getPriceDiskKey(fiat),
+      JSON.stringify({ data, timestamp: Date.now() })
+    );
+  } catch {
+    // Storage lleno o deshabilitado — fallo silencioso
+  }
+}
+
 const cache = { prices: {}, stats: {}, charts: {} };
 
-/**
- * ← NUEVO v2: asegura que el registry esté hidratado antes de leer TOKEN_MAP.
- * Si ya está, retorna en 0ms. Si no, espera (máx ~500ms).
- */
 async function ensureRegistry() {
   if (isRegistryHydrated()) return;
   try {
@@ -59,7 +86,6 @@ async function fetchWithRetry(url, retries = MAX_RETRIES) {
 }
 
 export async function fetchTokenPrices(tokenIdentifiers, fiatCurrency = 'usd') {
-  // ← CAMBIO v2: esperar hydrate antes de leer TOKEN_MAP
   await ensureRegistry();
 
   const targetFiat = fiatCurrency.toLowerCase();
@@ -70,7 +96,12 @@ export async function fetchTokenPrices(tokenIdentifiers, fiatCurrency = 'usd') {
     )
     .filter((id) => id);
   const uniqueIds = [...new Set(ids)];
-  if (uniqueIds.length === 0) return {};
+
+  // Sin IDs → intentar disk cache directo
+  if (uniqueIds.length === 0) {
+    const disk = loadPricesFromDisk(targetFiat);
+    return disk || {};
+  }
 
   const cacheKey = `${uniqueIds.join(',')}_${targetFiat}`;
   const now = Date.now();
@@ -95,21 +126,31 @@ export async function fetchTokenPrices(tokenIdentifiers, fiatCurrency = 'usd') {
       if (info && rawData[info.coingeckoId]?.[targetFiat]) {
         formatted[info.symbol] = {
           price: rawData[info.coingeckoId][targetFiat],
-          change24h:
-            rawData[info.coingeckoId][`${targetFiat}_24h_change`] || 0,
+          change24h: rawData[info.coingeckoId][`${targetFiat}_24h_change`] || 0,
         };
       }
     });
 
     cache.prices[cacheKey] = { data: formatted, timestamp: now };
+    // ← NUEVO: guardar a disk para futuro offline
+    savePricesToDisk(targetFiat, formatted);
     return formatted;
   } catch (error) {
-    return cache.prices[cacheKey]?.data || {};
+    // 1. Cache en memoria
+    if (cache.prices[cacheKey]?.data) {
+      return cache.prices[cacheKey].data;
+    }
+    // 2. ← NUEVO: disk cache (offline fallback)
+    const disk = loadPricesFromDisk(targetFiat);
+    if (disk) {
+      return disk;
+    }
+    // 3. Sin datos
+    return {};
   }
 }
 
 export async function fetchTokenStats(tokenSymbol) {
-  // ← CAMBIO v2
   await ensureRegistry();
 
   const tokenInfo = Object.values(TOKEN_MAP).find(
@@ -153,7 +194,6 @@ export async function fetchTokenStats(tokenSymbol) {
 }
 
 export async function fetchTokenChart(tokenSymbol) {
-  // ← CAMBIO v2
   await ensureRegistry();
 
   const tokenInfo = Object.values(TOKEN_MAP).find(
@@ -190,4 +230,4 @@ export async function fetchTokenChart(tokenSymbol) {
     console.warn(`[TuxaWallet] Chart error (${tokenSymbol}):`, error.message);
     return cache.charts[cacheKey]?.data || [];
   }
-    }
+}
