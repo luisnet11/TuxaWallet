@@ -14,16 +14,19 @@ import { resolveBubbleFromKind } from '../../config/dappKinds.config.js';
 import TxIcon from '../../components/TxIcon.jsx';
 import TransactionDetailModal from '../../components/TransactionDetailModal.jsx';
 import FilterModal from '../../components/FilterModal.jsx';
+import ConnectionBanner from '../../components/ConnectionBanner.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — Activities (v5.1 — fix truncado de título DApp)
+ *  TUXAWALLET — Activities (v6 — banner unificado + filtros nuevos)
  * ============================================================================
- *  CAMBIOS v5.1:
- *    - getTitle para DApps: solo `dappAction` (sin " en {dappName}").
- *      Motivo: el título "Interacción en Example DApp" no cabe junto al
- *      pill (que ya muestra el nombre) → truncado feo. Ahora solo "Interacción".
- *    - Pill: max-w-[110px] truncate → safety para nombres DApp largos.
+ *  CAMBIOS v6:
+ *    - REEMPLAZADO el banner inline de degraded por <ConnectionBanner />.
+ *      Unificado con Dashboard/Assets → coherencia visual y menos duplicación.
+ *    - FIX filtros: nueva lógica entiende `dapp` y `contract`. Además
+ *      `send`/`receive` filtran SOLO P2P (excluyen bridge/swap/approve/dapp).
+ *    - Motivo del fix: FilterModal v2 ya tiene 8 tipos pero el filtro no los
+ *      procesaba. Ahora sí.
  * ============================================================================
  */
 
@@ -54,9 +57,7 @@ function getAmountSign(amount, direction) {
 }
 
 function getBubble(tx) {
-  if (tx.dappKind) {
-    return resolveBubbleFromKind(tx.dappKind);
-  }
+  if (tx.dappKind) return resolveBubbleFromKind(tx.dappKind);
   if (tx.type === 'swap' || tx.category === 'swap') return 'swap';
   if (tx.type === 'bridge' || tx.category === 'bridge') return 'bridge';
   if (tx.type === 'approve') return 'approve';
@@ -68,10 +69,7 @@ function getBubble(tx) {
 }
 
 function getTitle(tx) {
-  // ← CAMBIO v5.1: para DApps solo la acción (pill ya muestra el nombre DApp)
-  if (tx.dappName) {
-    return tx.dappAction || 'Interacción';
-  }
+  if (tx.dappName) return tx.dappAction || 'Interacción';
 
   const sym = tx.symbol || 'ETH';
   if (tx.type === 'swap') return 'Swap';
@@ -95,7 +93,6 @@ function getPill(tx) {
   if (tx.dappName) {
     return { label: tx.dappName, cls: 'bg-cyan-500/20 text-cyan-400' };
   }
-
   if (tx.category === 'swap') {
     return { label: 'Swap', cls: 'bg-orange-500/20 text-orange-400' };
   }
@@ -202,15 +199,26 @@ export default function Activities() {
   };
 
   const groupedTransactions = useMemo(() => {
+    // ← CAMBIO v6: nueva lógica de filtro
     const filtered = displayTxs.filter((tx) => {
       if (filters.status !== 'all' && tx.status !== filters.status) return false;
-      if (filters.type !== 'all') {
-        if (filters.type === 'send' && tx.direction !== 'out') return false;
-        if (filters.type === 'receive' && tx.direction !== 'in') return false;
-        if (filters.type === 'swap' && tx.type !== 'swap') return false;
-        if (filters.type === 'bridge' && tx.type !== 'bridge') return false;
-        if (filters.type === 'approve' && tx.type !== 'approve') return false;
-      }
+      if (filters.type === 'all') return true;
+
+      const isDapp = Boolean(tx.dappName);
+      const isP2P = tx.category === 'p2p';
+      const isSwap = tx.type === 'swap' || tx.category === 'swap';
+      const isBridge = tx.type === 'bridge' || tx.category === 'bridge';
+      const isApprove = tx.type === 'approve';
+      const isContract =
+        (tx.type === 'contract' || tx.type === 'unknown') && !isDapp;
+
+      if (filters.type === 'send') return isP2P && tx.direction === 'out';
+      if (filters.type === 'receive') return isP2P && tx.direction === 'in';
+      if (filters.type === 'swap') return isSwap;
+      if (filters.type === 'bridge') return isBridge;
+      if (filters.type === 'approve') return isApprove;
+      if (filters.type === 'dapp') return isDapp;
+      if (filters.type === 'contract') return isContract;
       return true;
     });
 
@@ -262,7 +270,9 @@ export default function Activities() {
             <SlidersHorizontal
               size={20}
               className={
-                filters.type !== 'all' || filters.status !== 'all' ? 'text-purple-400' : ''
+                filters.type !== 'all' || filters.status !== 'all'
+                  ? 'text-purple-400'
+                  : ''
               }
             />
             {(filters.type !== 'all' || filters.status !== 'all') && (
@@ -273,12 +283,8 @@ export default function Activities() {
       </header>
 
       <main className="flex-1 px-4 overflow-y-auto mt-4">
-        {degraded && (
-          <div className="bg-yellow-500/10 border border-yellow-500/20 text-yellow-400 p-3 rounded-xl text-xs flex items-center gap-2 mb-4">
-            <AlertCircle size={16} className="shrink-0" />
-            <p>Algunos datos podrían estar incompletos. Reintenta en unos segundos.</p>
-          </div>
-        )}
+        {/* ← CAMBIO v6: banner unificado (reemplaza el banner inline de degraded) */}
+        <ConnectionBanner degraded={degraded} />
 
         {errorMsg && (
           <div className="bg-red-500/10 border border-red-500/20 text-red-400 p-3 rounded-xl text-xs flex items-center gap-2 mb-4">
@@ -322,7 +328,9 @@ export default function Activities() {
                         ? (tx.counterpartyTo || tx.to)
                         : (tx.counterpartyFrom || tx.from);
                     }
-                    const contactLabel = other ? findContactLabel(other, contacts) : null;
+                    const contactLabel = other
+                      ? findContactLabel(other, contacts)
+                      : null;
                     const counterpartyDisplay = tx.dappName
                       ? tx.dappName
                       : contactLabel
@@ -358,7 +366,6 @@ export default function Activities() {
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center space-x-2">
                               <p className="font-bold text-sm truncate">{title}</p>
-                              {/* ← CAMBIO v5.1: max-w-[110px] + truncate para safety */}
                               <span
                                 className={`text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0 max-w-[110px] truncate ${pill.cls}`}
                               >
