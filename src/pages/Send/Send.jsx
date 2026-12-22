@@ -1,15 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import {
-  ChevronLeft,
-  ChevronDown,
-  Clipboard,
-  BookUser,
-  ArrowUpRight,
-  AlertCircle,
-  QrCode,
-  AlertTriangle,
-} from 'lucide-react';
+import { ChevronLeft, ChevronDown, Clipboard, BookUser, ArrowUpRight, AlertCircle, QrCode, AlertTriangle } from 'lucide-react';
 import { isAddress } from 'viem';
 import { useWalletStore } from '../../store/useWalletStore.js';
 import { useAddressBookStore } from '../../store/useAddressBookStore.js';
@@ -17,7 +8,6 @@ import { useBalances } from '../../hooks/useBalances.js';
 import { fetchTokenPrices } from '../../services/token.service.js';
 import { formatTokenAmount } from '../../utils/formatBalance.js';
 import AccountAvatar from '../../components/AccountAvatar.jsx';
-import AddressModal from '../../components/AddressModal.jsx';
 import QrScannerModal from '../../components/QrScannerModal.jsx';
 import ConfirmTxModal from '../../components/ConfirmTxModal.jsx';
 import TxResultModal from '../../components/TxResultModal.jsx';
@@ -25,41 +15,41 @@ import TokenIcon from '../../components/TokenIcon.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — Send (v2 — anti-phishing: warning destinatario desconocido)
+ *  TUXAWALLET — Send (v3 — preserva amount/fiat en navegación a Libreta/Assets)
  * ============================================================================
- *  CAMBIOS v2 (Tier 1 — seguridad):
- *    - NUEVO: banner amarillo inline si el destinatario es válido pero NO
- *      está en la libreta de contactos. Primera defensa visual.
- *    - NUEVO: confirm() nativo al pulsar "Revisar Envío" si el destinatario
- *      es desconocido. Segunda capa. Reduce typos y phishing.
- *
- *  El confirm() se muestra ANTES del ConfirmTxModal (double gate) para
- *  reducir el riesgo de "click-through" del usuario.
+ *  CAMBIOS v3:
+ *    - FIX: al navegar a Libreta o Assets y volver, se pierde la cantidad
+ *      tecleada + el modo fiat. Ahora se preserva via URL params
+ *      (amount, fiat) en ambos flujos.
+ *    - useStates inicializados desde URL (evita flash de valores vacíos al
+ *      remount tras volver de Libreta/Assets).
+ *    - handleGoToBook / handleGoToAssets incluyen amount + fiat.
  * ============================================================================
  */
 
 export default function Send() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const {
-    activeAccount,
-    trackedTokens,
-    sendNativeTransaction,
-    sendERC20Token,
-    estimateGasFee,
-  } = useWalletStore();
+  const { activeAccount, trackedTokens, sendNativeTransaction, sendERC20Token, estimateGasFee } = useWalletStore();
   const { contacts } = useAddressBookStore();
   const { entry } = useBalances();
 
-  const [selectedToken, setSelectedToken] = useState({
-    address: 'native',
-    symbol: 'ETH',
-    name: 'Ethereum',
-    decimals: 18,
+  const allTokens = useMemo(
+    () => [{ address: 'native', symbol: 'ETH', name: 'Ethereum', decimals: 18 }, ...trackedTokens],
+    [trackedTokens]
+  );
+
+  // ← NUEVO v3: inicializar desde URL (evita flash al remount desde Libreta/Assets)
+  const [recipient, setRecipient] = useState(() => searchParams.get('address') || '');
+  const [amount, setAmount] = useState(() => searchParams.get('amount') || '');
+  const [isFiatMode, setIsFiatMode] = useState(() => searchParams.get('fiat') === '1');
+  const [selectedToken, setSelectedToken] = useState(() => {
+    const tokenFromUrl = searchParams.get('token');
+    if (!tokenFromUrl) return { address: 'native', symbol: 'ETH', name: 'Ethereum', decimals: 18 };
+    const found = allTokens.find((t) => t.address.toLowerCase() === tokenFromUrl.toLowerCase());
+    return found || { address: 'native', symbol: 'ETH', name: 'Ethereum', decimals: 18 };
   });
-  const [recipient, setRecipient] = useState('');
-  const [amount, setAmount] = useState('');
-  const [isFiatMode, setIsFiatMode] = useState(false);
+
   const [prices, setPrices] = useState({});
   const [isLoading, setIsLoading] = useState(false);
 
@@ -67,28 +57,24 @@ export default function Send() {
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [showResultModal, setShowResultModal] = useState(false);
 
-  const [gasEstimate, setGasEstimate] = useState({
-    feeEth: '0.0000',
-    isFree: true,
-  });
+  const [gasEstimate, setGasEstimate] = useState({ feeEth: '0.0000', isFree: true });
   const [txResult, setTxResult] = useState(null);
-
-  const allTokens = [
-    { address: 'native', symbol: 'ETH', name: 'Ethereum', decimals: 18 },
-    ...trackedTokens,
-  ];
 
   useEffect(() => {
     const addressFromBook = searchParams.get('address');
-    if (addressFromBook) setRecipient(addressFromBook);
+    if (addressFromBook !== null) setRecipient(addressFromBook);
 
     const tokenFromUrl = searchParams.get('token');
     if (tokenFromUrl) {
-      const foundToken = allTokens.find(
-        (t) => t.address.toLowerCase() === tokenFromUrl.toLowerCase()
-      );
+      const foundToken = allTokens.find((t) => t.address.toLowerCase() === tokenFromUrl.toLowerCase());
       if (foundToken) setSelectedToken(foundToken);
     }
+
+    const amountFromUrl = searchParams.get('amount');
+    if (amountFromUrl !== null) setAmount(amountFromUrl);
+
+    const fiatFromUrl = searchParams.get('fiat');
+    if (fiatFromUrl !== null) setIsFiatMode(fiatFromUrl === '1');
 
     const loadPrices = async () => {
       const tokenAddrs = ['native', ...trackedTokens.map((t) => t.address)];
@@ -107,14 +93,8 @@ export default function Send() {
       }
 
       const currentPrice = prices[selectedToken.symbol]?.price || 1;
-      const tokenAmount = isFiatMode
-        ? parseFloat(amount) / currentPrice
-        : parseFloat(amount);
-      const gas = await estimateGasFee(
-        selectedToken.address,
-        recipient,
-        tokenAmount
-      );
+      const tokenAmount = isFiatMode ? parseFloat(amount) / currentPrice : parseFloat(amount);
+      const gas = await estimateGasFee(selectedToken.address, recipient, tokenAmount);
       setGasEstimate(gas);
     };
 
@@ -126,10 +106,7 @@ export default function Send() {
     selectedToken.address === 'native'
       ? entry?.native
       : entry?.tokens?.[selectedToken.address.toLowerCase()];
-  const balanceFormatted = formatTokenAmount(
-    currentItem?.value,
-    selectedToken.decimals
-  );
+  const balanceFormatted = formatTokenAmount(currentItem?.value, selectedToken.decimals);
   const availableBalance = currentItem?.value
     ? Number(currentItem.value) / Math.pow(10, selectedToken.decimals)
     : 0;
@@ -149,13 +126,10 @@ export default function Send() {
   const isValidAddress = isAddress(recipient);
   const isInsufficientFunds = tokenAmount > availableBalance + 0.000001;
 
-  // ← NUEVO v2: verificar si el destinatario está en la libreta
   const isKnownRecipient = useMemo(() => {
     if (!isValidAddress) return false;
     const lower = recipient.toLowerCase();
-    return (contacts || []).some(
-      (c) => (c.address || '').toLowerCase() === lower
-    );
+    return (contacts || []).some((c) => (c.address || '').toLowerCase() === lower);
   }, [recipient, contacts, isValidAddress]);
 
   const handlePaste = async () => {
@@ -180,7 +154,6 @@ export default function Send() {
     }
   };
 
-  // ← CAMBIO v2: doble confirmación si destinatario desconocido
   const handleFirstSendClick = () => {
     if (!isValidAddress || tokenAmount <= 0 || isInsufficientFunds) return;
 
@@ -201,18 +174,9 @@ export default function Send() {
     try {
       let result;
       if (selectedToken.address === 'native') {
-        result = await sendNativeTransaction(
-          recipient,
-          tokenAmount.toString(),
-          false
-        );
+        result = await sendNativeTransaction(recipient, tokenAmount.toString(), false);
       } else {
-        result = await sendERC20Token(
-          selectedToken.address,
-          recipient,
-          tokenAmount.toString(),
-          false
-        );
+        result = await sendERC20Token(selectedToken.address, recipient, tokenAmount.toString(), false);
       }
 
       setTxResult(result);
@@ -230,16 +194,26 @@ export default function Send() {
     }
   };
 
-  const handleGoToBook = () =>
-    navigate(
-      `/address-book?returnTo=send&token=${selectedToken.address}${
-        recipient ? `&address=${recipient}` : ''
-      }`
-    );
-  const handleGoToAssets = () =>
-    navigate(
-      `/assets?returnTo=send${recipient ? `&address=${recipient}` : ''}`
-    );
+  // ← CAMBIO v3: preservar amount + fiat en navegación a Libreta
+  const handleGoToBook = () => {
+    const params = new URLSearchParams();
+    params.set('returnTo', 'send');
+    params.set('token', selectedToken.address);
+    if (recipient) params.set('address', recipient);
+    if (amount) params.set('amount', amount);
+    if (isFiatMode) params.set('fiat', '1');
+    navigate(`/address-book?${params.toString()}`);
+  };
+
+  // ← CAMBIO v3: preservar amount + fiat en navegación a Assets
+  const handleGoToAssets = () => {
+    const params = new URLSearchParams();
+    params.set('returnTo', 'send');
+    if (recipient) params.set('address', recipient);
+    if (amount) params.set('amount', amount);
+    if (isFiatMode) params.set('fiat', '1');
+    navigate(`/assets?${params.toString()}`);
+  };
 
   return (
     <div className="max-w-md mx-auto min-h-screen bg-gray-950 text-white flex flex-col relative pb-24">
@@ -327,15 +301,11 @@ export default function Send() {
 
               <div className="text-left">
                 <p className="font-bold text-sm">{selectedToken.symbol}</p>
-                <p className="text-xs text-gray-400">
-                  Balance: {balanceFormatted}
-                </p>
+                <p className="text-xs text-gray-400">Balance: {balanceFormatted}</p>
               </div>
             </div>
             <div className="flex items-center space-x-2">
-              <span className="text-sm text-gray-400">
-                ${currentPrice.toFixed(2)}
-              </span>
+              <span className="text-sm text-gray-400">${currentPrice.toFixed(2)}</span>
               <ChevronDown size={16} className="text-gray-500" />
             </div>
           </button>
@@ -380,13 +350,9 @@ export default function Send() {
               </div>
             </div>
 
-            {/* ← NUEVO v2: banner de advertencia si destinatario desconocido */}
             {isValidAddress && !isKnownRecipient && (
               <div className="mt-3 flex items-start space-x-2 bg-yellow-500/10 border border-yellow-500/20 p-2.5 rounded-lg">
-                <AlertTriangle
-                  size={14}
-                  className="text-yellow-400 shrink-0 mt-0.5"
-                />
+                <AlertTriangle size={14} className="text-yellow-400 shrink-0 mt-0.5" />
                 <p className="text-[11px] text-yellow-200 leading-tight">
                   Esta dirección no está en tu libreta. Verifícala antes de continuar.
                 </p>
@@ -398,21 +364,14 @@ export default function Send() {
         <div className="flex justify-between items-center mt-6 px-2 text-xs">
           <span className="text-gray-500">Costo de red estimado:</span>
           <span className="font-bold text-gray-300">
-            {gasEstimate.isFree
-              ? 'Gratis'
-              : `~ ${gasEstimate.feeEth} ETH`}
+            {gasEstimate.isFree ? 'Gratis' : `~ ${gasEstimate.feeEth} ETH`}
           </span>
         </div>
 
         <div className="mt-4 mb-4">
           <button
             onClick={handleFirstSendClick}
-            disabled={
-              !isValidAddress ||
-              tokenAmount <= 0 ||
-              isLoading ||
-              isInsufficientFunds
-            }
+            disabled={!isValidAddress || tokenAmount <= 0 || isLoading || isInsufficientFunds}
             className={`w-full font-bold py-4 rounded-2xl transition-all ${
               isValidAddress && tokenAmount > 0 && !isLoading && !isInsufficientFunds
                 ? 'bg-purple-600 hover:bg-purple-500 text-white shadow-[0_0_20px_rgba(147,51,234,0.3)]'
@@ -453,4 +412,4 @@ export default function Send() {
       />
     </div>
   );
-          }
+}
