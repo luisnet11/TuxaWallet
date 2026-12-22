@@ -18,6 +18,17 @@ import QuickActions from '../../components/QuickActions.jsx';
 import BottomNav from '../../components/BottomNav.jsx';
 import FavoriteTokens from '../../components/FavoriteTokens.jsx';
 import PendingTransactions from '../../components/PendingTransactions.jsx';
+import ConnectionBanner from '../../components/ConnectionBanner.jsx';
+
+/**
+ * ============================================================================
+ *  TUXAWALLET — Dashboard (v5 — ConnectionBanner unificado)
+ * ============================================================================
+ *  CAMBIOS v5:
+ *    - Reemplazado OfflineBanner (nuevo) → ConnectionBanner (unificado).
+ *    - El banner aparece antes del card de saldo total.
+ * ============================================================================
+ */
 
 export default function Dashboard() {
   const navigate = useNavigate();
@@ -43,7 +54,6 @@ export default function Dashboard() {
   const [copied, setCopied] = useState(false);
   const menuRef = useRef(null);
 
-  // ← CAMBIO: usa LEGACY_ETH_ERC20 import
   const tokens = useMemo(
     () =>
       trackedTokens.filter(
@@ -225,6 +235,8 @@ export default function Dashboard() {
       </header>
 
       <main className="flex-1 px-4 overflow-y-auto">
+        <ConnectionBanner />
+
         <div className="bg-gradient-to-br from-purple-800 to-indigo-900 rounded-3xl p-5 shadow-lg border border-purple-500/30">
           <div className="flex justify-between items-start mb-2">
             <div className="flex flex-col justify-center">
