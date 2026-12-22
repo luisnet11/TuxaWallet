@@ -12,19 +12,24 @@ import { formatEther } from 'viem';
 import { TUXACHAIN_EXPLORER_URL } from '../services/tuxachain.config.js';
 import { getTuxaPublicClient } from '../services/viemClient.js';
 import { useAddressBookStore } from '../store/useAddressBookStore.js';
+import { useWalletStore } from '../store/useWalletStore.js';
 import TokenIcon from './TokenIcon.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — Modal de Detalles de Transacción (v6 — Etapa 2 DApp fields)
+ *  TUXAWALLET — Modal de Detalles de Transacción (v7 — fix logo custom)
  * ============================================================================
- *  CAMBIOS v6 (Etapa 2):
- *    - NUEVA fila "DApp" en Resumen (solo si tx.dappName existe). Muestra
- *      nombre de la DApp + logo pequeño (si hay).
- *    - "Tipo" usa `dappAction` cuando es DApp (ej. "Swap", "Approve").
- *    - Counterparty en De/Para usa dappName cuando aplica (en vez de address).
+ *  Archivo:   src/components/TransactionDetailModal.jsx
  *
- *  CAMBIOS v5 (pulido): signo condicional, counterparty real, tipo semántico.
+ *  CAMBIOS v7 (fix auditoría visual):
+ *    - FIX CRÍTICO: la fila "Token" del Resumen hardcodeaba `logoURI={null}`
+ *      → siempre mostraba la letra inicial (ej. "B" para BLES) en vez del
+ *      logo custom que el usuario subió vía TokenActionModal.
+ *    - Ahora: lookup en `trackedTokens` por address → pasa el `logoURI`
+ *      real (data URI) al TokenIcon. Consistencia con Activities.jsx.
+ *
+ *  CAMBIOS v6 (Etapa 2): fila DApp, tipo semántico, De/Para con libreta.
+ *  CAMBIOS v5 (pulido): signo condicional, counterparty real.
  *  CAMBIOS v4: fix "-0 ETH" (sin signo si amount === "0").
  * ============================================================================
  */
@@ -74,7 +79,6 @@ function getAmountSign(amount, direction) {
 }
 
 function getTypeLabel(tx) {
-  // ← NUEVO Etapa 2: si es DApp, usar dappAction
   if (tx.dappName && tx.dappAction) {
     return tx.dappAction;
   }
@@ -106,6 +110,8 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
   const [currentBlock, setCurrentBlock] = useState(null);
 
   const { contacts } = useAddressBookStore();
+  // ← NUEVO v7: acceso a trackedTokens para lookup de logo custom
+  const trackedTokens = useWalletStore((s) => s.trackedTokens);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -130,7 +136,11 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
   const isPending =
     tx.status === 'ok' && realConfirmations !== null && realConfirmations <= 0;
 
-  const statusLabel = !isSuccess ? 'Fallida' : isPending ? 'Pendiente' : 'Confirmada';
+  const statusLabel = !isSuccess
+    ? 'Fallida'
+    : isPending
+      ? 'Pendiente'
+      : 'Confirmada';
   const statusColor = !isSuccess
     ? 'text-red-400'
     : isPending
@@ -183,20 +193,29 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
   const tokenSymbol = tx.symbol || 'ETH';
   const tokenAddress = tx.tokenAddress || null;
 
+  // ← NUEVO v7: lookup de logo custom (misma lógica que Activities.jsx)
+  const customLogoURI = (() => {
+    if (!tokenAddress) return null;
+    const lower = tokenAddress.toLowerCase();
+    const t = trackedTokens.find(
+      (x) => (x.address || '').toLowerCase() === lower
+    );
+    return t?.logoURI || null;
+  })();
+
   const displayFrom = tx.counterpartyFrom || tx.from;
   const displayTo = tx.counterpartyTo || tx.to;
 
   const fromIsUser = tx.isSender;
   const toIsUser = !tx.isSender;
 
-  // ← NUEVO Etapa 2: si es DApp, el "Para" muestra el nombre de la DApp
   const fromContact = findContactLabel(displayFrom, contacts);
   const toContact = findContactLabel(displayTo, contacts);
   const showFromCopy = !fromIsUser && !!displayFrom;
   const showToCopy = !toIsUser && !!displayTo;
 
   const amountRaw = tx.amount ?? '0';
-
+  
   return (
     <div
       className="fixed inset-0 bg-black/80 backdrop-blur-sm flex flex-col justify-end md:justify-center items-center z-[80]"
@@ -267,7 +286,6 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
             <span className="font-bold text-gray-200">{getTypeLabel(tx)}</span>
           </div>
 
-          {/* ← NUEVO Etapa 2: fila DApp (solo si aplica) */}
           {tx.dappName && (
             <div className="flex justify-between items-center">
               <span className="text-gray-500">DApp</span>
@@ -291,10 +309,11 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
             <div className="flex justify-between items-center">
               <span className="text-gray-500">Token</span>
               <div className="flex items-center space-x-2">
+                {/* ← FIX v7: logoURI real (customLogoURI) en vez de null hardcoded */}
                 <TokenIcon
                   address={tokenAddress}
                   symbol={tokenSymbol}
-                  logoURI={null}
+                  logoURI={customLogoURI}
                   size={20}
                 />
                 <span className="font-mono text-gray-200">{tokenSymbol}</span>
@@ -323,7 +342,6 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
             </div>
           )}
 
-          {/* De */}
           <div className="flex justify-between items-start">
             <span className="text-gray-500 mt-0.5">De</span>
             <div className="flex items-start space-x-1 text-right">
@@ -341,12 +359,10 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
             </div>
           </div>
 
-          {/* Para */}
           <div className="flex justify-between items-start">
             <span className="text-gray-500 mt-0.5">Para</span>
             <div className="flex items-start space-x-1 text-right">
               <div>
-                {/* ← CAMBIO Etapa 2: si es DApp, mostrar nombre DApp */}
                 <p className="font-medium text-gray-200">
                   {toIsUser
                     ? 'Tú'
@@ -434,4 +450,4 @@ export default function TransactionDetailModal({ isOpen, onClose, tx }) {
       </div>
     </div>
   );
-                                                               }
+}
