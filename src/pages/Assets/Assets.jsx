@@ -11,6 +11,16 @@ import { TOKEN_MAP, LEGACY_ETH_ERC20 } from '../../config/tokens.config.js';
 import TokenIcon from '../../components/TokenIcon.jsx';
 import TokenFilterModal from '../../components/TokenFilterModal.jsx';
 import TokenActionModal from '../../components/TokenActionModal.jsx';
+import ConnectionBanner from '../../components/ConnectionBanner.jsx';
+
+/**
+ * ============================================================================
+ *  TUXAWALLET — Assets (v3 — ConnectionBanner unificado)
+ * ============================================================================
+ *  CAMBIOS v3:
+ *    - Reemplazado OfflineBanner → ConnectionBanner.
+ * ============================================================================
+ */
 
 export default function Assets() {
   const navigate = useNavigate();
@@ -31,7 +41,6 @@ export default function Assets() {
   const [sortOption, setSortOption] = useState('balance-desc');
   const [hideZero, setHideZero] = useState(false);
 
-  // ← CAMBIO: usa LEGACY_ETH_ERC20 import
   const visibleTokens = useMemo(() => {
     return trackedTokens.filter(
       (t) =>
@@ -69,7 +78,8 @@ export default function Assets() {
       if (!matchesSearch) return false;
 
       if (hideZero && entry) {
-        const item = t.address === 'native' ? entry.native : entry.tokens[t.address.toLowerCase()];
+        const item =
+          t.address === 'native' ? entry.native : entry.tokens[t.address.toLowerCase()];
         if (!item || item.value === 0n || item.value === null) return false;
       }
 
@@ -159,6 +169,10 @@ export default function Assets() {
       </header>
 
       <main className="flex-1 px-4 overflow-y-auto pb-10">
+        <div className="mt-2">
+          <ConnectionBanner />
+        </div>
+
         <div className="flex justify-end items-center mb-2 mt-2">
           <button
             onClick={refetch}
