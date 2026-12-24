@@ -30,19 +30,16 @@ export const useWalletStore = create(
       hiddenTokens: [],
       pendingTransactions: [],
 
-      // Tier 2 — Item 8: auto-lock configurable
-      // 1, 5, 15, 30 (minutos) | null (nunca)
-      autoLockMinutes: 5,
+      // ← NUEVO: txs recién confirmadas (para badge en BottomNav + banner en PendingTransactions).
+      // Ephemeral: se limpia al abrir Activities. NO persiste (al reload se resetea).
+      recentlyConfirmedTxs: [],
 
-      // ← NUEVO Tier 2 — Item 9: modo paranoico
-      // Si true, cada firma o envío pide contraseña maestra.
+      autoLockMinutes: 5,
       requirePasswordOnSign: false,
 
       setFiatCurrency: (currency) => set({ fiatCurrency: currency }),
       clearError: () => set({ error: null }),
       setAutoLockMinutes: (minutes) => set({ autoLockMinutes: minutes }),
-
-      // ← NUEVO Tier 2 — Item 9
       setRequirePasswordOnSign: (value) =>
         set({ requirePasswordOnSign: !!value }),
 
@@ -102,9 +99,18 @@ export const useWalletStore = create(
         });
       },
 
+      // ← CAMBIO: acepta isComplex + añade sentAt
       addPendingTransaction: (tx) => {
         set((state) => ({
-          pendingTransactions: [...state.pendingTransactions, { ...tx, timestamp: Date.now() }],
+          pendingTransactions: [
+            ...state.pendingTransactions,
+            {
+              ...tx,
+              timestamp: Date.now(),
+              sentAt: Date.now(),
+              isComplex: tx.isComplex ?? false,
+            },
+          ],
         }));
       },
 
@@ -113,6 +119,19 @@ export const useWalletStore = create(
           pendingTransactions: state.pendingTransactions.filter((tx) => tx.hash !== hash),
         }));
       },
+
+      // ← NUEVO: añade a recentlyConfirmedTxs
+      addRecentlyConfirmed: (tx) => {
+        set((state) => ({
+          recentlyConfirmedTxs: [
+            ...state.recentlyConfirmedTxs,
+            { ...tx, confirmedAt: Date.now() },
+          ],
+        }));
+      },
+
+      // ← NUEVO: limpia (llamado al abrir Activities)
+      clearRecentlyConfirmed: () => set({ recentlyConfirmedTxs: [] }),
 
       createWallet: async (password) => {
         set({ isLoading: true, error: null });
@@ -202,6 +221,8 @@ export const useWalletStore = create(
           favoriteTokens: [],
           hiddenTokens: [],
           pendingTransactions: [],
+          // ← NUEVO: limpiar también recién confirmadas
+          recentlyConfirmedTxs: [],
           error: null,
         }),
 
@@ -349,15 +370,14 @@ export const useWalletStore = create(
         }
       },
 
+      /**
+       * ← CAMBIO CRÍTICO: FIRE-AND-FORGET.
+       * Antes: await waitForTransactionReceipt → bloqueaba UI hasta confirmar (1-30s).
+       * Ahora: retorna inmediatamente tras broadcast (~200ms).
+       * El polling en PendingTransactions detecta la confirmación en background.
+       */
       sendNativeTransaction: async (toAddress, amountEther, dryRun = false) => {
-        const {
-          isUnlocked,
-          mnemonicSession,
-          activeAccount,
-          isLoading,
-          addPendingTransaction,
-          removePendingTransaction,
-        } = get();
+        const { isUnlocked, mnemonicSession, activeAccount, isLoading } = get();
         if (isLoading) return;
         if (!isUnlocked || !mnemonicSession) {
           set({ error: 'Billetera bloqueada.' });
@@ -390,30 +410,26 @@ export const useWalletStore = create(
             const signedTx = await walletClient.signTransaction(preparedTx);
             set({ isLoading: false });
             return { success: true, hash: signedTx, message: '✅ Firma exitosa.' };
-          } else {
-            const hash = await walletClient.sendTransaction(preparedTx);
-            addPendingTransaction({
-              hash,
-              type: 'send',
-              amount: amountEther,
-              symbol: 'ETH',
-              to: toAddress,
-            });
-            const receipt = await publicClient.waitForTransactionReceipt({ hash });
-            removePendingTransaction(hash);
-            const gasUsed = receipt.gasUsed;
-            const effectiveGasPrice = receipt.effectiveGasPrice || 0n;
-            const feeWei = gasUsed * effectiveGasPrice;
-            const feeEth = formatEther(feeWei);
-
-            set({ isLoading: false });
-            return {
-              success: receipt.status === 'success',
-              hash,
-              feeEth: Number(feeEth) < 0.00001 ? '0.0000' : Number(feeEth).toFixed(6),
-              status: receipt.status,
-            };
           }
+
+          // Broadcast → hash → registrar pending → retornar
+          const hash = await walletClient.sendTransaction(preparedTx);
+
+          get().addPendingTransaction({
+            hash,
+            type: 'send',
+            amount: amountEther,
+            symbol: 'ETH',
+            to: toAddress,
+            isComplex: false,
+          });
+
+          set({ isLoading: false });
+          return {
+            success: true,
+            hash,
+            status: 'pending',
+          };
         } catch (err) {
           set({
             isLoading: false,
@@ -423,15 +439,12 @@ export const useWalletStore = create(
         }
       },
 
+      /**
+       * ← CAMBIO: FIRE-AND-FORGET para ERC-20.
+       * Añade `tokenAddress` al pending para lookup de logo en widget.
+       */
       sendERC20Token: async (tokenAddress, toAddress, amount, dryRun = false) => {
-        const {
-          isUnlocked,
-          mnemonicSession,
-          activeAccount,
-          trackedTokens,
-          addPendingTransaction,
-          removePendingTransaction,
-        } = get();
+        const { isUnlocked, mnemonicSession, activeAccount, trackedTokens } = get();
         if (!isUnlocked || !mnemonicSession) throw new Error('Billetera bloqueada.');
         if (!isAddress(toAddress)) {
           set({ error: 'Dirección inválida.' });
@@ -465,30 +478,26 @@ export const useWalletStore = create(
             const signedTx = await walletClient.signTransaction(preparedTx);
             set({ isLoading: false });
             return { success: true, hash: signedTx, message: '✅ Firma ERC-20 exitosa.' };
-          } else {
-            const hash = await walletClient.sendTransaction(preparedTx);
-            addPendingTransaction({
-              hash,
-              type: 'send',
-              amount: amount,
-              symbol: token.symbol,
-              to: toAddress,
-            });
-            const receipt = await publicClient.waitForTransactionReceipt({ hash });
-            removePendingTransaction(hash);
-            const gasUsed = receipt.gasUsed;
-            const effectiveGasPrice = receipt.effectiveGasPrice || 0n;
-            const feeWei = gasUsed * effectiveGasPrice;
-            const feeEth = formatEther(feeWei);
-
-            set({ isLoading: false });
-            return {
-              success: receipt.status === 'success',
-              hash,
-              feeEth: Number(feeEth) < 0.00001 ? '0.0000' : Number(feeEth).toFixed(6),
-              status: receipt.status,
-            };
           }
+
+          const hash = await walletClient.sendTransaction(preparedTx);
+
+          get().addPendingTransaction({
+            hash,
+            type: 'send',
+            amount: amount,
+            symbol: token.symbol,
+            to: toAddress,
+            tokenAddress: tokenAddress,
+            isComplex: false,
+          });
+
+          set({ isLoading: false });
+          return {
+            success: true,
+            hash,
+            status: 'pending',
+          };
         } catch (err) {
           set({
             isLoading: false,
@@ -518,8 +527,8 @@ export const useWalletStore = create(
         hiddenTokens: state.hiddenTokens,
         pendingTransactions: state.pendingTransactions,
         autoLockMinutes: state.autoLockMinutes,
-        // ← NUEVO Tier 2 — Item 9
         requirePasswordOnSign: state.requirePasswordOnSign,
+        // recentlyConfirmedTxs NO se persiste (ephemeral)
       }),
     }
   )
