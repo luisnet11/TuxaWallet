@@ -5,6 +5,7 @@ import { injectTuxaProvider } from './services/walletProvider.js';
 import { hydrateRegistry, isRegistryHydrated } from './services/tokenRegistry.service.js';
 import { hydrateDappRegistry } from './services/dappRegistry.service.js';
 import useAutoLock from './hooks/useAutoLock.js';
+import usePendingPolling from './hooks/usePendingPolling.js';
 
 import Welcome from './pages/Welcome/Welcome.jsx';
 import CreateWallet from './pages/CreateWallet/CreateWallet.jsx';
@@ -37,6 +38,8 @@ function AppContent() {
   const { vaultBlob, isUnlocked } = useWalletStore();
 
   useAutoLock();
+  // ← NUEVO: polling global de pending transactions (funciona en todas las pantallas)
+  usePendingPolling();
 
   return (
     <>
@@ -84,7 +87,6 @@ export default function App() {
     hydrateRegistry().then(() => {
       useWalletStore.getState().syncOfficialTokens();
     });
-    // ← NUEVO Etapa 2: hidratar DApp registry (fire-and-forget)
     hydrateDappRegistry();
   }, []);
 
