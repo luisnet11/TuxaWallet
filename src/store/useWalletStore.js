@@ -30,7 +30,7 @@ export const useWalletStore = create(
       hiddenTokens: [],
       pendingTransactions: [],
 
-      // ← NUEVO: txs recién confirmadas (para badge en BottomNav + banner en PendingTransactions).
+      // ← NUEVO: txs recién confirmadas (para badge verde en BottomNav + banner Dashboard).
       // Ephemeral: se limpia al abrir Activities. NO persiste (al reload se resetea).
       recentlyConfirmedTxs: [],
 
@@ -99,7 +99,7 @@ export const useWalletStore = create(
         });
       },
 
-      // ← CAMBIO: acepta isComplex + añade sentAt
+      // Acepta isComplex + añade sentAt
       addPendingTransaction: (tx) => {
         set((state) => ({
           pendingTransactions: [
@@ -130,8 +130,17 @@ export const useWalletStore = create(
         }));
       },
 
-      // ← NUEVO: limpia (llamado al abrir Activities)
+      // ← NUEVO: limpia todas (llamado al abrir Activities)
       clearRecentlyConfirmed: () => set({ recentlyConfirmedTxs: [] }),
+
+      // ← NUEVO (esta entrega): quita una específica (llamado al cerrar banner en Dashboard)
+      removeRecentlyConfirmed: (hash) => {
+        set((state) => ({
+          recentlyConfirmedTxs: state.recentlyConfirmedTxs.filter(
+            (tx) => tx.hash !== hash
+          ),
+        }));
+      },
 
       createWallet: async (password) => {
         set({ isLoading: true, error: null });
@@ -221,7 +230,6 @@ export const useWalletStore = create(
           favoriteTokens: [],
           hiddenTokens: [],
           pendingTransactions: [],
-          // ← NUEVO: limpiar también recién confirmadas
           recentlyConfirmedTxs: [],
           error: null,
         }),
@@ -271,7 +279,7 @@ export const useWalletStore = create(
               : activeAccount,
         });
       },
-
+      
       getMnemonicForBackup: async (password) => {
         const { vaultBlob } = get();
         if (!vaultBlob) throw new Error('No hay billetera.');
@@ -371,10 +379,8 @@ export const useWalletStore = create(
       },
 
       /**
-       * ← CAMBIO CRÍTICO: FIRE-AND-FORGET.
-       * Antes: await waitForTransactionReceipt → bloqueaba UI hasta confirmar (1-30s).
-       * Ahora: retorna inmediatamente tras broadcast (~200ms).
-       * El polling en PendingTransactions detecta la confirmación en background.
+       * FIRE-AND-FORGET: retorna inmediatamente tras broadcast (~200ms).
+       * El polling global (usePendingPolling) detecta la confirmación en background.
        */
       sendNativeTransaction: async (toAddress, amountEther, dryRun = false) => {
         const { isUnlocked, mnemonicSession, activeAccount, isLoading } = get();
@@ -412,7 +418,6 @@ export const useWalletStore = create(
             return { success: true, hash: signedTx, message: '✅ Firma exitosa.' };
           }
 
-          // Broadcast → hash → registrar pending → retornar
           const hash = await walletClient.sendTransaction(preparedTx);
 
           get().addPendingTransaction({
@@ -440,8 +445,8 @@ export const useWalletStore = create(
       },
 
       /**
-       * ← CAMBIO: FIRE-AND-FORGET para ERC-20.
-       * Añade `tokenAddress` al pending para lookup de logo en widget.
+       * FIRE-AND-FORGET para ERC-20.
+       * Añade tokenAddress al pending para lookup de logo en widget.
        */
       sendERC20Token: async (tokenAddress, toAddress, amount, dryRun = false) => {
         const { isUnlocked, mnemonicSession, activeAccount, trackedTokens } = get();
