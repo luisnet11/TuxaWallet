@@ -18,15 +18,14 @@ import ConnectionBanner from '../../components/ConnectionBanner.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — Activities (v6 — banner unificado + filtros nuevos)
+ *  TUXAWALLET — Activities (v7 — clearRecentlyConfirmed al montar)
  * ============================================================================
- *  CAMBIOS v6:
- *    - REEMPLAZADO el banner inline de degraded por <ConnectionBanner />.
- *      Unificado con Dashboard/Assets → coherencia visual y menos duplicación.
- *    - FIX filtros: nueva lógica entiende `dapp` y `contract`. Además
- *      `send`/`receive` filtran SOLO P2P (excluyen bridge/swap/approve/dapp).
- *    - Motivo del fix: FilterModal v2 ya tiene 8 tipos pero el filtro no los
- *      procesaba. Ahora sí.
+ *  CAMBIOS v7 (fire-and-forget):
+ *    - NUEVO useEffect al montar: llama `clearRecentlyConfirmed()` del store.
+ *      Motivo: al abrir Activities el usuario está viendo las txs, así que el
+ *      badge verde "confirmed no vistas" en BottomNav debe desaparecer.
+ *    - Sin más cambios funcionales respecto a v6 (banner unificado + filtros
+ *      nuevos ya están).
  * ============================================================================
  */
 
@@ -129,6 +128,7 @@ export default function Activities() {
   const { activeAccount } = useWalletStore();
   const { transactions: cachedTxs, addTransactions } = useTransactionStore();
   const { contacts } = useAddressBookStore();
+  const clearRecentlyConfirmed = useWalletStore((s) => s.clearRecentlyConfirmed);
 
   const trackedTokens = useWalletStore((s) => s.trackedTokens);
 
@@ -146,6 +146,11 @@ export default function Activities() {
   const [filters, setFilters] = useState({ type: 'all', status: 'all' });
 
   const displayTxs = cachedTxs[addressKey] || [];
+
+  // ← NUEVO v7: limpiar badge verde al montar
+  useEffect(() => {
+    clearRecentlyConfirmed();
+  }, [clearRecentlyConfirmed]);
 
   const loadInitial = async (isRefresh = false) => {
     if (!addressKey) return;
@@ -199,7 +204,6 @@ export default function Activities() {
   };
 
   const groupedTransactions = useMemo(() => {
-    // ← CAMBIO v6: nueva lógica de filtro
     const filtered = displayTxs.filter((tx) => {
       if (filters.status !== 'all' && tx.status !== filters.status) return false;
       if (filters.type === 'all') return true;
@@ -283,7 +287,6 @@ export default function Activities() {
       </header>
 
       <main className="flex-1 px-4 overflow-y-auto mt-4">
-        {/* ← CAMBIO v6: banner unificado (reemplaza el banner inline de degraded) */}
         <ConnectionBanner degraded={degraded} />
 
         {errorMsg && (
