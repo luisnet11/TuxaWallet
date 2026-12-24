@@ -1,7 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useWalletStore } from '../store/useWalletStore.js';
-import { getTuxaPublicClient } from '../services/viemClient.js';
 import {
   CheckCircle2,
   XCircle,
@@ -14,38 +13,27 @@ import TxIcon from './TxIcon.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — PendingTransactions (v3 — arquitectura nueva)
+ *  TUXAWALLET — PendingTransactions (v4 — banner desde store)
  * ============================================================================
- *  CAMBIOS v3 (fire-and-forget + arquitectura consistente con Activities):
- *    - POLLING de TODAS las pending (simples + complejas) cada 4s para
- *      detectar receipt.
- *    - Al confirmar: removePendingTransaction + addRecentlyConfirmed
- *      (triggera badge verde en BottomNav) + setRecentlyFinished (banner local).
- *    - FILTRO de render: complejas SIEMPRE visibles; simples solo si age >5s.
- *      Motivo: sends simples confirman en 1-2s en Tuxachain (no mostrar widget
- *      para algo que desaparece en seguida → ruido visual / layout shift).
- *    - TICK cada 4s para re-evaluar el filtro age-based sin depender de si el
- *      polling encontró receipt o no.
- *    - UI renovada con TxIcon + bubble + logo custom de trackedTokens
- *      (consistente con Activities).
- *    - Banner "recently finished" auto-dismiss tras 8s.
- *    - Banner + pending card pueden coexistir simultáneamente (si tx1 confirma
- *      mientras tx2 sigue pendiente).
+ *  CAMBIOS v4 (fire-and-forget + polling global):
+ *    - ELIMINADO polling local. Ahora vive en `usePendingPolling` (App.jsx).
+ *      Motivo: el polling local se detenía al cambiar de pantalla → bug.
+ *    - Banner "confirmada" AHORA LEE DE `recentlyConfirmedTxs` (store). Antes
+ *      era estado local que se perdía al navegar.
+ *    - Auto-dismiss 8s → `removeRecentlyConfirmed(hash)` → banner desaparece
+ *      + badge verde en BottomNav también.
+ *    - Click X en banner → mismo comportamiento (dismiss inmediato).
+ *    - Tick 4s (para filtro age-based de simples; sin polling de receipts).
+ *    - Widget de pending card: sin cambios (TxIcon + bubble + logo custom).
+ *    - Render condicional: complejas SIEMPRE; simples solo si age > 5s.
  *
- *  ARQUITECTURA:
- *    · pendingTransactions (store): lista activa
- *    · removePendingTransaction: quita al confirmar
- *    · addRecentlyConfirmed: añade a recién confirmadas (para badge BottomNav)
- *    · recentlyConfirmedTxs NO se muestra aquí (se limpia al abrir Activities)
- *    · recentlyFinished (local): efímero, banner inmediato en Dashboard
+ *  FILOSOFÍA:
+ *    - `recentlyConfirmedTxs`: source of truth para banner + badge
+ *    - `pendingTransactions`: source of truth para widget (age-based)
+ *    - `usePendingPolling`: mueve txs de pending → confirmed en background
  * ============================================================================
  */
 
-/**
- * Bubble para el TxIcon. Pending txs son siempre sends (out).
- * Si en el futuro hay bridges/swaps pending (isComplex=true + type), usa
- * el bubble correspondiente. Forward-compatible.
- */
 function getPendingBubble(tx) {
   if (tx.isComplex) {
     if (tx.type === 'bridge') return 'bridge';
@@ -59,77 +47,30 @@ export default function PendingTransactions() {
   const navigate = useNavigate();
 
   const pendingTransactions = useWalletStore((s) => s.pendingTransactions);
-  const removePendingTransaction = useWalletStore((s) => s.removePendingTransaction);
-  const addRecentlyConfirmed = useWalletStore((s) => s.addRecentlyConfirmed);
+  const recentlyConfirmedTxs = useWalletStore((s) => s.recentlyConfirmedTxs);
+  const removeRecentlyConfirmed = useWalletStore((s) => s.removeRecentlyConfirmed);
   const trackedTokens = useWalletStore((s) => s.trackedTokens);
-
-  // Banner local (efímero, auto-dismiss 8s)
-  const [recentlyFinished, setRecentlyFinished] = useState(null);
 
   // Tick para re-evaluar filtro age-based (cada 4s)
   const [tick, setTick] = useState(0);
 
-  // Deps estables por hash (evita re-runs innecesarios del effect)
-  const pendingHashesKey = useMemo(
-    () => (pendingTransactions || []).map((tx) => tx.hash).join(','),
-    [pendingTransactions]
-  );
+  // Last confirmed (para banner)
+  const lastConfirmed = recentlyConfirmedTxs[recentlyConfirmedTxs.length - 1] || null;
 
-  // Polling de todas las pending (simples + complejas)
+  // Auto-dismiss del banner tras 8s → quita del store
   useEffect(() => {
-    if (!pendingHashesKey) return;
-
-    const client = getTuxaPublicClient();
-    const interval = setInterval(async () => {
-      const pendingNow = useWalletStore.getState().pendingTransactions || [];
-      if (pendingNow.length === 0) return;
-
-      for (const tx of pendingNow) {
-        try {
-          const receipt = await client.getTransactionReceipt({ hash: tx.hash });
-          if (receipt) {
-            removePendingTransaction(tx.hash);
-            const confirmedTx = {
-              hash: tx.hash,
-              status: receipt.status === 'success' ? 'success' : 'error',
-              symbol: tx.symbol,
-              amount: tx.amount,
-              tokenAddress: tx.tokenAddress || null,
-              isComplex: tx.isComplex || false,
-            };
-            // Store → badge verde en BottomNav
-            addRecentlyConfirmed(confirmedTx);
-            // State local → banner inmediato en Dashboard
-            setRecentlyFinished(confirmedTx);
-          }
-        } catch (e) {
-          // Receipt no existe aún → sigue pending
-        }
-      }
-
-      // Force re-render para actualizar filtro age-based
-      setTick((t) => t + 1);
-    }, 4000);
-
-    return () => clearInterval(interval);
-  }, [pendingHashesKey, removePendingTransaction, addRecentlyConfirmed]);
-
-  // Auto-dismiss del banner tras 8s
-  useEffect(() => {
-    if (!recentlyFinished) return;
-    const timeout = setTimeout(() => setRecentlyFinished(null), 8000);
+    if (!lastConfirmed) return;
+    const timeout = setTimeout(() => {
+      removeRecentlyConfirmed(lastConfirmed.hash);
+    }, 8000);
     return () => clearTimeout(timeout);
-  }, [recentlyFinished]);
+  }, [lastConfirmed?.hash, removeRecentlyConfirmed]);
 
-  // Logo custom (data URI) desde trackedTokens (consistente con Activities)
-  const getCustomLogoURI = (tokenAddress) => {
-    if (!tokenAddress) return null;
-    const lower = tokenAddress.toLowerCase();
-    const t = trackedTokens.find(
-      (x) => (x.address || '').toLowerCase() === lower
-    );
-    return t?.logoURI || null;
-  };
+  // Tick para filtro age-based
+  useEffect(() => {
+    const interval = setInterval(() => setTick((t) => t + 1), 4000);
+    return () => clearInterval(interval);
+  }, []);
 
   // Filtro: complejas siempre; simples solo si age > 5s
   const displayedPending = useMemo(() => {
@@ -139,50 +80,64 @@ export default function PendingTransactions() {
       return age > 5000;
     });
   }, [pendingTransactions, tick]);
-  
-  // Nada que mostrar (sin recién confirmadas y sin pending visibles)
-  if (!recentlyFinished && displayedPending.length === 0) return null;
+
+  // Logo custom (data URI) desde trackedTokens
+  const getCustomLogoURI = (tokenAddress) => {
+    if (!tokenAddress) return null;
+    const lower = tokenAddress.toLowerCase();
+    const t = trackedTokens.find(
+      (x) => (x.address || '').toLowerCase() === lower
+    );
+    return t?.logoURI || null;
+  };
+
+  // Nada que mostrar
+  if (!lastConfirmed && displayedPending.length === 0) return null;
 
   const primary = displayedPending[0];
   const primaryAge = primary
-    ? Math.floor(
-        (Date.now() - (primary.sentAt || primary.timestamp || 0)) / 1000
-      )
+    ? Math.floor((Date.now() - (primary.sentAt || primary.timestamp || 0)) / 1000)
     : 0;
 
+  const handleDismissBanner = () => {
+    if (lastConfirmed) {
+      removeRecentlyConfirmed(lastConfirmed.hash);
+    }
+  };
+ 
   return (
     <div className="mt-6 mb-2 space-y-2">
-      {/* Banner: recién confirmada */}
-      {recentlyFinished && (
+      {/* Banner: recién confirmada (auto-dismiss 8s, X dismiss) */}
+      {lastConfirmed && (
         <div className="bg-gray-900 border border-white/10 rounded-2xl p-4 shadow-lg animate-in slide-in-from-top-2 relative">
           <button
-            onClick={() => setRecentlyFinished(null)}
+            onClick={handleDismissBanner}
             className="absolute top-2 right-2 p-1 text-gray-500 hover:text-white"
             aria-label="Cerrar"
           >
             <X size={16} />
           </button>
           <div className="flex items-center space-x-3">
-            {recentlyFinished.status === 'success' ? (
+            {lastConfirmed.status === 'success' ? (
               <CheckCircle2 size={24} className="text-green-400" />
             ) : (
               <XCircle size={24} className="text-red-400" />
             )}
             <div className="flex-1 min-w-0">
               <p className="font-bold text-white text-sm">
-                {recentlyFinished.status === 'success'
+                {lastConfirmed.status === 'success'
                   ? '¡Transacción confirmada!'
                   : 'Transacción fallida'}
               </p>
               <p className="text-xs text-gray-400 truncate">
-                {recentlyFinished.amount} {recentlyFinished.symbol}
+                {lastConfirmed.amount} {lastConfirmed.symbol}
               </p>
             </div>
           </div>
         </div>
       )}
 
-      {/* Pending activa (card con TxIcon + barra de progreso) */}
+      {/* Pending card (complejas SIEMPRE; simples si age > 5s) */}
       {primary && (
         <div className="bg-gray-900 border border-white/10 rounded-2xl p-4 shadow-lg animate-in slide-in-from-top-2">
           <div className="flex justify-between items-center mb-3">
@@ -225,7 +180,6 @@ export default function PendingTransactions() {
               </div>
             </div>
 
-            {/* Barra de progreso visual */}
             <div className="flex items-center space-x-1 mb-2">
               <CheckCircle2 size={16} className="text-green-400" />
               <div className="h-0.5 flex-1 bg-green-400"></div>
@@ -250,4 +204,4 @@ export default function PendingTransactions() {
       )}
     </div>
   );
-}
+} 
