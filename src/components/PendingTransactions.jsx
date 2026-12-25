@@ -13,24 +13,23 @@ import TxIcon from './TxIcon.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — PendingTransactions (v4 — banner desde store)
+ *  TUXAWALLET — PendingTransactions (v5 — banner dismiss + umbral 8s)
  * ============================================================================
- *  CAMBIOS v4 (fire-and-forget + polling global):
- *    - ELIMINADO polling local. Ahora vive en `usePendingPolling` (App.jsx).
- *      Motivo: el polling local se detenía al cambiar de pantalla → bug.
- *    - Banner "confirmada" AHORA LEE DE `recentlyConfirmedTxs` (store). Antes
- *      era estado local que se perdía al navegar.
- *    - Auto-dismiss 8s → `removeRecentlyConfirmed(hash)` → banner desaparece
- *      + badge verde en BottomNav también.
- *    - Click X en banner → mismo comportamiento (dismiss inmediato).
- *    - Tick 4s (para filtro age-based de simples; sin polling de receipts).
- *    - Widget de pending card: sin cambios (TxIcon + bubble + logo custom).
- *    - Render condicional: complejas SIEMPRE; simples solo si age > 5s.
- *
- *  FILOSOFÍA:
- *    - `recentlyConfirmedTxs`: source of truth para banner + badge
- *    - `pendingTransactions`: source of truth para widget (age-based)
- *    - `usePendingPolling`: mueve txs de pending → confirmed en background
+ *  CAMBIOS v5:
+ *    - FIX CRÍTICO: banner auto-dismiss ahora usa `dismissBanner(hash)` en
+ *      vez de `removeRecentlyConfirmed(hash)`. Motivo: removeRecentlyConfirmed
+ *      (eliminado del store en este bloque) quitaba el item del array →
+ *      badge verde en BottomNav desaparecía también aunque el usuario NO
+ *      hubiera abierto Activities. Ahora:
+ *        · dismissBanner solo marca bannerDismissed: true
+ *        · badge verde sigue activo (recentlyConfirmedTxs.length > 0)
+ *        · badge verde se limpia solo cuando user abre Activities
+ *          (clearRecentlyConfirmed)
+ *    - Banner lee `recentlyConfirmedTxs.filter(!bannerDismissed)` para no
+ *      re-mostrarse si ya fue dismissed.
+ *    - UMBRAL: 5s → 8s. Motivo: txs que tardan 5-7s mostraban widget 1-2s
+ *      y desaparecían (flash visual). Con 8s: solo txs realmente lentas
+ *      muestran widget (progreso real).
  * ============================================================================
  */
 
@@ -48,40 +47,38 @@ export default function PendingTransactions() {
 
   const pendingTransactions = useWalletStore((s) => s.pendingTransactions);
   const recentlyConfirmedTxs = useWalletStore((s) => s.recentlyConfirmedTxs);
-  const removeRecentlyConfirmed = useWalletStore((s) => s.removeRecentlyConfirmed);
+  const dismissBanner = useWalletStore((s) => s.dismissBanner);
   const trackedTokens = useWalletStore((s) => s.trackedTokens);
 
-  // Tick para re-evaluar filtro age-based (cada 4s)
   const [tick, setTick] = useState(0);
 
-  // Last confirmed (para banner)
-  const lastConfirmed = recentlyConfirmedTxs[recentlyConfirmedTxs.length - 1] || null;
+  // ← CAMBIO: filtro `!bannerDismissed` + slice(-1)[0]
+  const lastConfirmed =
+    recentlyConfirmedTxs.filter((tx) => !tx.bannerDismissed).slice(-1)[0] || null;
 
-  // Auto-dismiss del banner tras 8s → quita del store
+  // ← CAMBIO: auto-dismiss usa dismissBanner (no removeRecentlyConfirmed)
   useEffect(() => {
     if (!lastConfirmed) return;
     const timeout = setTimeout(() => {
-      removeRecentlyConfirmed(lastConfirmed.hash);
+      dismissBanner(lastConfirmed.hash);
     }, 8000);
     return () => clearTimeout(timeout);
-  }, [lastConfirmed?.hash, removeRecentlyConfirmed]);
+  }, [lastConfirmed?.hash, dismissBanner]);
 
-  // Tick para filtro age-based
   useEffect(() => {
     const interval = setInterval(() => setTick((t) => t + 1), 4000);
     return () => clearInterval(interval);
   }, []);
 
-  // Filtro: complejas siempre; simples solo si age > 5s
+  // ← CAMBIO: umbral 5s → 8s
   const displayedPending = useMemo(() => {
     return pendingTransactions.filter((tx) => {
       if (tx.isComplex) return true;
       const age = Date.now() - (tx.sentAt || tx.timestamp || 0);
-      return age > 5000;
+      return age > 8000;
     });
   }, [pendingTransactions, tick]);
 
-  // Logo custom (data URI) desde trackedTokens
   const getCustomLogoURI = (tokenAddress) => {
     if (!tokenAddress) return null;
     const lower = tokenAddress.toLowerCase();
@@ -91,7 +88,6 @@ export default function PendingTransactions() {
     return t?.logoURI || null;
   };
 
-  // Nada que mostrar
   if (!lastConfirmed && displayedPending.length === 0) return null;
 
   const primary = displayedPending[0];
@@ -99,9 +95,10 @@ export default function PendingTransactions() {
     ? Math.floor((Date.now() - (primary.sentAt || primary.timestamp || 0)) / 1000)
     : 0;
 
+  // ← CAMBIO: dismissBanner (no removeRecentlyConfirmed)
   const handleDismissBanner = () => {
     if (lastConfirmed) {
-      removeRecentlyConfirmed(lastConfirmed.hash);
+      dismissBanner(lastConfirmed.hash);
     }
   };
  
@@ -137,7 +134,7 @@ export default function PendingTransactions() {
         </div>
       )}
 
-      {/* Pending card (complejas SIEMPRE; simples si age > 5s) */}
+      {/* Pending card (complejas SIEMPRE; simples si age > 8s) */}
       {primary && (
         <div className="bg-gray-900 border border-white/10 rounded-2xl p-4 shadow-lg animate-in slide-in-from-top-2">
           <div className="flex justify-between items-center mb-3">
