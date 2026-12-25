@@ -16,31 +16,16 @@ import AddressModal from './AddressModal.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — TxResultModal (v4 — estado dinámico en vivo)
+ *  TUXAWALLET — TxResultModal (v4.1 — fallback smarter para broadcast failure)
  * ============================================================================
- *  CAMBIOS v4 (fire-and-forget + Option C):
- *    - NUEVO: subscribe al store (pendingTransactions + recentlyConfirmedTxs)
- *      para actualizar el estado en VIVO. Si user mantiene el modal abierto,
- *      la tx confirma en ~2s y el modal cambia de "pending" → "success"
- *      automáticamente (sin tener que cerrar/reabrir).
- *    - X arriba derecha (header con título "Detalles"). Eliminado "Cerrar"
- *      texto abajo. Cierre por X o click en overlay.
- *    - ELIMINADO botón "Ver en Actividades" (era engañoso: Activities no
- *      muestra pending). User ve pending en Dashboard widget o en este modal.
- *    - "Ver en el Explorador" OCULTO mientras pending (hash puede no estar
- *      indexado en Blockscout aún). Aparece al confirmar.
- *    - Costo de red: default "Gratis" si feeEth es undefined (fire-and-forget
- *      no tiene fee en el resultado inicial; en Tuxachain casi todo es gratis).
+ *  CAMBIOS v4.1:
+ *    - FIX: si el broadcast FALLA (RPC caído, gas insuficiente, error de red)
+ *      y por algún motivo `result.status` NO está seteado, antes caía a
+ *      `'pending'` por el fallback. Ahora: si `result.success === false` y
+ *      no hay status explícito → `'error'`. Defensivo (Send.jsx ya setea
+ *      status='error' en catch, pero esto protege futuros callers).
  *
- *  CÓMO FUNCIONA EL ESTADO DINÁMICO:
- *    effectiveStatus =
- *      confirmedTx.status (si está en recentlyConfirmedTxs) >>
- *      'pending' (si está en pendingTransactions) >>
- *      result.status (fallback inicial)
- *
- *    Al confirmar: polling global (usePendingPolling) llama
- *    removePendingTransaction + addRecentlyConfirmed → modal re-renderiza
- *    automáticamente (Zustand subscription).
+ *  CAMBIOS v4: estado dinámico desde store (pending→success/error en vivo).
  * ============================================================================
  */
 
@@ -54,7 +39,7 @@ export default function TxResultModal({ isOpen, onClose, result, tokenSymbol, am
   const [showAddressModal, setShowAddressModal] = useState(false);
   const { contacts } = useAddressBookStore();
 
-  // ← NUEVO v4: subscribe al store para estado dinámico
+  // Subscribe al store para estado dinámico
   const hash = result?.hash;
   const isStillPending = useWalletStore((s) =>
     s.pendingTransactions.some((tx) => tx.hash === hash)
@@ -65,10 +50,23 @@ export default function TxResultModal({ isOpen, onClose, result, tokenSymbol, am
 
   if (!isOpen || !result) return null;
 
-  // ← NUEVO v4: estado efectivo (confirmed > pending > initial)
-  const effectiveStatus =
-    confirmedTx?.status ||
-    (isStillPending ? 'pending' : result?.status || 'pending');
+  // ← FIX v4.1: fallback smarter
+  // Prioridad: confirmedTx.status > pending > result.status > (success===false→error) > pending
+  let effectiveStatus;
+  if (confirmedTx?.status) {
+    effectiveStatus = confirmedTx.status;
+  } else if (isStillPending) {
+    effectiveStatus = 'pending';
+  } else if (result?.status) {
+    effectiveStatus = result.status;
+  } else if (result?.success === false) {
+    // Broadcast falló sin status explícito → error
+    effectiveStatus = 'error';
+  } else {
+    // Default: tx recién broadcast, esperando polling
+    effectiveStatus = 'pending';
+  }
+
   const isPending = effectiveStatus === 'pending';
   const isSuccess = effectiveStatus === 'success';
   const isError = effectiveStatus === 'error';
@@ -112,7 +110,6 @@ export default function TxResultModal({ isOpen, onClose, result, tokenSymbol, am
 
   const { Icon: StatusIcon, iconColor, bgColor, title, subtitle } = statusConfig;
 
-  // Fee display: default "Gratis" si feeEth es undefined o '0'
   const feeEth = confirmedTx?.feeEth ?? result?.feeEth;
   const feeDisplay =
     feeEth && feeEth !== '0.0000' && feeEth !== '0' ? `${feeEth} ETH` : 'Gratis';
