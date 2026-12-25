@@ -15,15 +15,16 @@ import TokenIcon from '../../components/TokenIcon.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — Send (v3 — preserva amount/fiat en navegación a Libreta/Assets)
+ *  TUXAWALLET — Send (v4 — catch block con status: 'error')
  * ============================================================================
- *  CAMBIOS v3:
- *    - FIX: al navegar a Libreta o Assets y volver, se pierde la cantidad
- *      tecleada + el modo fiat. Ahora se preserva via URL params
- *      (amount, fiat) en ambos flujos.
- *    - useStates inicializados desde URL (evita flash de valores vacíos al
- *      remount tras volver de Libreta/Assets).
- *    - handleGoToBook / handleGoToAssets incluyen amount + fiat.
+ *  CAMBIOS v4:
+ *    - FIX: catch block del broadcast (executeSend) ahora incluye
+ *      `status: 'error'` en el txResult. Motivo: si el broadcast falla
+ *      (RPC error, gas insuficiente, red), TxResultModal mostraba
+ *      "Tx enviada · Pendiente" (status fallback era 'pending').
+ *      Ahora TxResultModal recibe status='error' → muestra "Fallida".
+ *
+ *  CAMBIOS v3: preserva amount/fiat en navegación a Libreta/Assets.
  * ============================================================================
  */
 
@@ -39,7 +40,7 @@ export default function Send() {
     [trackedTokens]
   );
 
-  // ← NUEVO v3: inicializar desde URL (evita flash al remount desde Libreta/Assets)
+  // Inicializar desde URL (evita flash al remount desde Libreta/Assets)
   const [recipient, setRecipient] = useState(() => searchParams.get('address') || '');
   const [amount, setAmount] = useState(() => searchParams.get('amount') || '');
   const [isFiatMode, setIsFiatMode] = useState(() => searchParams.get('fiat') === '1');
@@ -167,7 +168,7 @@ export default function Send() {
 
     setShowConfirmModal(true);
   };
-
+  
   const executeSend = async () => {
     setShowConfirmModal(false);
     setIsLoading(true);
@@ -187,6 +188,7 @@ export default function Send() {
         hash: 'Error de red',
         feeEth: '0',
         message: err.message,
+        status: 'error', // ← FIX v4: TxResultModal muestra "Fallida" (antes: "Pendiente")
       });
       setShowResultModal(true);
     } finally {
@@ -194,7 +196,6 @@ export default function Send() {
     }
   };
 
-  // ← CAMBIO v3: preservar amount + fiat en navegación a Libreta
   const handleGoToBook = () => {
     const params = new URLSearchParams();
     params.set('returnTo', 'send');
@@ -205,7 +206,6 @@ export default function Send() {
     navigate(`/address-book?${params.toString()}`);
   };
 
-  // ← CAMBIO v3: preservar amount + fiat en navegación a Assets
   const handleGoToAssets = () => {
     const params = new URLSearchParams();
     params.set('returnTo', 'send');
