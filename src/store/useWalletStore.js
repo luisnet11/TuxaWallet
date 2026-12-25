@@ -30,8 +30,8 @@ export const useWalletStore = create(
       hiddenTokens: [],
       pendingTransactions: [],
 
-      // ← NUEVO: txs recién confirmadas (para badge verde en BottomNav + banner Dashboard).
-      // Ephemeral: se limpia al abrir Activities. NO persiste (al reload se resetea).
+      // Ephemeral: se limpia al abrir Activities. NO persiste.
+      // Cada item: { hash, status, symbol, amount, confirmedAt, bannerDismissed }
       recentlyConfirmedTxs: [],
 
       autoLockMinutes: 5,
@@ -99,7 +99,6 @@ export const useWalletStore = create(
         });
       },
 
-      // Acepta isComplex + añade sentAt
       addPendingTransaction: (tx) => {
         set((state) => ({
           pendingTransactions: [
@@ -120,24 +119,27 @@ export const useWalletStore = create(
         }));
       },
 
-      // ← NUEVO: añade a recentlyConfirmedTxs
+      // ← CAMBIO: añade bannerDismissed: false al confirmar
+      // Motivo: separar "banner visto en Dashboard" (dismissBanner) de
+      // "tx confirmada para badge verde" (clearRecentlyConfirmed al abrir Activities)
       addRecentlyConfirmed: (tx) => {
         set((state) => ({
           recentlyConfirmedTxs: [
             ...state.recentlyConfirmedTxs,
-            { ...tx, confirmedAt: Date.now() },
+            { ...tx, confirmedAt: Date.now(), bannerDismissed: false },
           ],
         }));
       },
 
-      // ← NUEVO: limpia todas (llamado al abrir Activities)
+      // ← limpia TODAS (llamado al abrir Activities → badge verde desaparece)
       clearRecentlyConfirmed: () => set({ recentlyConfirmedTxs: [] }),
 
-      // ← NUEVO (esta entrega): quita una específica (llamado al cerrar banner en Dashboard)
-      removeRecentlyConfirmed: (hash) => {
+      // ← NUEVO: dismiss del banner (NO remueve del array, solo marca como visto)
+      // El badge verde en BottomNav SIGUE activo hasta que el usuario abra Activities
+      dismissBanner: (hash) => {
         set((state) => ({
-          recentlyConfirmedTxs: state.recentlyConfirmedTxs.filter(
-            (tx) => tx.hash !== hash
+          recentlyConfirmedTxs: state.recentlyConfirmedTxs.map((tx) =>
+            tx.hash === hash ? { ...tx, bannerDismissed: true } : tx
           ),
         }));
       },
@@ -378,10 +380,6 @@ export const useWalletStore = create(
         }
       },
 
-      /**
-       * FIRE-AND-FORGET: retorna inmediatamente tras broadcast (~200ms).
-       * El polling global (usePendingPolling) detecta la confirmación en background.
-       */
       sendNativeTransaction: async (toAddress, amountEther, dryRun = false) => {
         const { isUnlocked, mnemonicSession, activeAccount, isLoading } = get();
         if (isLoading) return;
@@ -444,10 +442,6 @@ export const useWalletStore = create(
         }
       },
 
-      /**
-       * FIRE-AND-FORGET para ERC-20.
-       * Añade tokenAddress al pending para lookup de logo en widget.
-       */
       sendERC20Token: async (tokenAddress, toAddress, amount, dryRun = false) => {
         const { isUnlocked, mnemonicSession, activeAccount, trackedTokens } = get();
         if (!isUnlocked || !mnemonicSession) throw new Error('Billetera bloqueada.');
@@ -533,7 +527,6 @@ export const useWalletStore = create(
         pendingTransactions: state.pendingTransactions,
         autoLockMinutes: state.autoLockMinutes,
         requirePasswordOnSign: state.requirePasswordOnSign,
-        // recentlyConfirmedTxs NO se persiste (ephemeral)
       }),
     }
   )
