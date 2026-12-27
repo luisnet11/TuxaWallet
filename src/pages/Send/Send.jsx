@@ -15,16 +15,17 @@ import TokenIcon from '../../components/TokenIcon.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — Send (v4 — catch block con status: 'error')
+ *  TUXAWALLET — Send (v5 — remove window.confirm redundante)
  * ============================================================================
- *  CAMBIOS v4:
- *    - FIX: catch block del broadcast (executeSend) ahora incluye
- *      `status: 'error'` en el txResult. Motivo: si el broadcast falla
- *      (RPC error, gas insuficiente, red), TxResultModal mostraba
- *      "Tx enviada · Pendiente" (status fallback era 'pending').
- *      Ahora TxResultModal recibe status='error' → muestra "Fallida".
+ *  CAMBIOS v5:
+ *    - REMOVIDO: window.confirm() al pulsar "Revisar Envío" con address
+ *      desconocida. Motivo: el banner amarillo inline ya avisa + el
+ *      ConfirmTxModal pide contraseña (que es la confirmación real).
+ *      El window.confirm era redundante y visualmente feo (diálogo del sistema).
+ *    - Flujo ahora: banner amarillo (visual) → ConfirmTxModal con password
+ *      (confirmación real). Sin diálogo intermedio.
  *
- *  CAMBIOS v3: preserva amount/fiat en navegación a Libreta/Assets.
+ *  CAMBIOS v4: catch block con status: 'error' (broadcast failure).
  * ============================================================================
  */
 
@@ -40,7 +41,6 @@ export default function Send() {
     [trackedTokens]
   );
 
-  // Inicializar desde URL (evita flash al remount desde Libreta/Assets)
   const [recipient, setRecipient] = useState(() => searchParams.get('address') || '');
   const [amount, setAmount] = useState(() => searchParams.get('amount') || '');
   const [isFiatMode, setIsFiatMode] = useState(() => searchParams.get('fiat') === '1');
@@ -155,17 +155,10 @@ export default function Send() {
     }
   };
 
+  // ← CAMBIO v5: sin window.confirm (redundante + feo)
+  // El banner amarillo inline + ConfirmTxModal password son suficientes
   const handleFirstSendClick = () => {
     if (!isValidAddress || tokenAmount <= 0 || isInsufficientFunds) return;
-
-    if (!isKnownRecipient) {
-      const shortAddr = `${recipient.slice(0, 6)}...${recipient.slice(-4)}`;
-      const confirmed = window.confirm(
-        `⚠️ ATENCIÓN\n\nLa dirección ${shortAddr} NO está en tu libreta de contactos.\n\nVerifica con cuidado antes de continuar. ¿Deseas proceder?`
-      );
-      if (!confirmed) return;
-    }
-
     setShowConfirmModal(true);
   };
   
@@ -188,7 +181,7 @@ export default function Send() {
         hash: 'Error de red',
         feeEth: '0',
         message: err.message,
-        status: 'error', // ← FIX v4: TxResultModal muestra "Fallida" (antes: "Pendiente")
+        status: 'error',
       });
       setShowResultModal(true);
     } finally {
