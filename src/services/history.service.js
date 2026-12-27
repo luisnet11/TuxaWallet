@@ -1,24 +1,33 @@
 /**
  * ============================================================================
- *  TUXAWALLET — Historial de Transacciones (v2.6 — DApp hydrate await)
+ *  TUXAWALLET — Historial de Transacciones (v2.7 — legacy tokentx fix)
  * ============================================================================
  *  Archivo:   src/services/history.service.js
  *
- *  CAMBIOS v2.6 (fix race condition DApp):
- *    - NUEVO: `await hydrateDappRegistry()` al inicio de
- *      fetchTransactionHistory. Motivo: el classifier lee dappMap síncrono.
- *      Si el fetch del histórico corre ANTES de que hydrateDappRegistry
- *      termine, ninguna tx se marca como DApp. Ahora esperamos (~500ms en
- *      el primer fetch, 0ms después por hydrated=true).
+ *  CAMBIOS v2.7 (fix incoming ERC-20):
+ *    - NUEVO: endpoint legacy `/api?module=account&action=tokentx` que devuelve
+ *      TODAS las transferencias ERC-20 (enviadas y recibidas) como pseudo-txs.
+ *      Motivo: Blockscout v2 `/transactions` NO incluye txs donde el user
+ *      solo aparece en `token-transfers.to` (caso incoming ERC-20). Solo
+ *      aparecen outgoing (from=user) o native incoming (to=user).
+ *    - Nuevo `buildPseudoTxFromLegacy`: construye pseudo-tx con la forma del
+ *      objeto normalizado a partir de entries legacy (mismo hash, filter
+ *      user-involving).
+ *    - Merge en fetchTransactionHistory: si hash está en /transactions →
+ *      skip pseudo (ya está). Si hash solo está en legacy → crear pseudo-tx.
+ *    - SOLO initial load: legacy se fetch solo cuando nextParams=null.
+ *      Motivo: load more no debe recrear pseudo-txs para hashes ya en store
+ *      (evitar overwrite).
+ *    - Legacy con paginación propia → NO se pagina. Solo primera página (~100
+ *      entries más recientes). Incoming antiguos (>100 entradas) no aparecen.
+ *      Trade-off aceptado para MVP.
  *
- *  CAMBIOS v2.5 (Etapa 2 — DApps Registry):
- *    - Campos dapp* (dappName, dappLogoURI, dappCategory, dappKind,
- *      dappAction) en el objeto normalizado. Vienen del classifier.
- *
- *  CAMBIOS v2.4 (Tier 1 — sanitización de logs).
- *  CAMBIOS v2.3 (decimales adaptativos + counterparty real).
- *  CAMBIOS v2.1 (fix 422): eliminado ?t=Date.now().
- *  CAMBIOS v2 (Etapa 1): cruce tx+transfers, degraded, paginación cruzada.
+ *  CAMBIOS v2.6: await hydrateDappRegistry antes de clasificar.
+ *  CAMBIOS v2.5: campos dapp* en normalizado.
+ *  CAMBIOS v2.4: console.error sanitizado.
+ *  CAMBIOS v2.3: decimales adaptativos + counterparty real.
+ *  CAMBIOS v2.1: fix 422 (sin ?t=Date.now()).
+ *  CAMBIOS v2: cruce tx+transfers, degraded, paginación cruzada.
  * ============================================================================
  */
 
@@ -26,6 +35,7 @@ import { classifyTransaction } from './transactionClassifier.js';
 import { hydrateDappRegistry } from './dappRegistry.service.js';
 
 const BLOCKSCOUT_API_URL = 'https://0x4e4542e3.explorer.aurora-cloud.dev/api/v2';
+const BLOCKSCOUT_API_V1 = 'https://0x4e4542e3.explorer.aurora-cloud.dev/api';
 
 function buildUrl(path, params) {
   const url = new URL(`${BLOCKSCOUT_API_URL}${path}`);
@@ -122,6 +132,160 @@ async function fetchTokenTransfers(address, pageParams) {
   };
 }
 
+/**
+ * ← NUEVO v2.7: fetch legacy tokentx (estilo Etherscan).
+ * Devuelve TODAS las transferencias ERC-20 involving la address
+ * (tanto enviadas como recibidas).
+ *
+ * Defensivo: si el endpoint no responde o devuelve formato raro → retorna [].
+ */
+async function fetchLegacyTokenTransfers(address) {
+  try {
+    const url = `${BLOCKSCOUT_API_V1}?module=account&action=tokentx&address=${address}&page=1&offset=100&sort=desc`;
+    const res = await fetch(url, {
+      method: 'GET',
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) {
+      console.warn('[TuxaWallet] Legacy tokentx HTTP error:', res.status);
+      return [];
+    }
+    const data = await res.json();
+
+    // Etherscan standard: { status: '1'|'0', message: 'OK'|'NOTOK', result: [...] }
+    if (data?.status !== '1' || !Array.isArray(data?.result)) {
+      // Endpoint existe pero sin datos o no soportado
+      return [];
+    }
+    return data.result;
+  } catch (err) {
+    console.warn('[TuxaWallet] Legacy tokentx fetch failed:', err?.message || err);
+    return [];
+  }
+}
+
+/**
+ * ← NUEVO v2.7: construye pseudo-tx a partir de entries legacy.
+ * Todas las entries comparten el mismo hash (multi-transfer mismo tx).
+ * Filtrado previo: solo entries donde from o to === user.
+ */
+function buildPseudoTxFromLegacy(entries, userAddress) {
+  if (!Array.isArray(entries) || entries.length === 0) return null;
+
+  const user = userAddress.toLowerCase();
+  const first = entries[0];
+
+  // Timestamp validation (legacy usa Unix seconds)
+  const tsSec = Number(first.timeStamp ?? 0);
+  if (!tsSec || tsSec <= 0) return null;
+  const timestampIso = new Date(tsSec * 1000).toISOString();
+
+  // Normalizar transfers (mismo shape que normalizeTx)
+  const transfers = entries.map((e) => {
+    const from = (e.from || '').toLowerCase();
+    const to = (e.to || '').toLowerCase();
+    let direction = 'other';
+    if (from === user && to === user) direction = 'self';
+    else if (from === user) direction = 'out';
+    else if (to === user) direction = 'in';
+
+    const decimals = Number(e.tokenDecimal ?? 18);
+    return {
+      from,
+      to,
+      amount: formatAmount(e.value ?? '0', decimals),
+      rawAmount: String(e.value ?? '0'),
+      symbol: e.tokenSymbol || 'TOKEN',
+      name: e.tokenName || 'Unknown',
+      decimals,
+      tokenAddress: (e.contractAddress || '').toLowerCase(),
+      tokenType: 'ERC-20',
+      direction,
+      type: 'token_transfer',
+    };
+  });
+
+  // Determinar type/direction del pseudo-tx según transfers
+  const hasIn = transfers.some((t) => t.direction === 'in');
+  const hasOut = transfers.some((t) => t.direction === 'out');
+  const hasSelf = transfers.some((t) => t.direction === 'self');
+
+  let type, direction, category;
+  if (hasIn && hasOut) {
+    type = 'swap';
+    direction = 'swap';
+    category = 'swap';
+  } else if (hasSelf) {
+    type = 'token_send';
+    direction = 'self';
+    category = 'p2p';
+  } else if (hasIn) {
+    type = 'token_receive';
+    direction = 'in';
+    category = 'p2p';
+  } else if (hasOut) {
+    type = 'token_send';
+    direction = 'out';
+    category = 'p2p';
+  } else {
+    return null;
+  }
+
+  // Primary transfer (para amount/symbol/decimals/tokenAddress)
+  const primary =
+    transfers.find((t) => t.direction === 'in') || transfers[0];
+
+  // Counterparty: real sender/receiver (transfer.from/to, NO tx.from/to)
+  const counterpartyFrom = primary.from;
+  const counterpartyTo = primary.to;
+
+  // tx.from y tx.to del pseudo-tx:
+  // - from = transfer.from (sender real; para incoming es el counterparty)
+  // - to = token contract (como una tx ERC-20 real)
+  const txFrom = counterpartyFrom;
+  const txTo = primary.tokenAddress;
+
+  const isSender = direction === 'out';
+
+  // Status: intentar leer txreceipt_status si existe (algunos explorers v1 lo incluyen)
+  const receiptStatus = first.txreceipt_status;
+  const status =
+    receiptStatus === undefined || receiptStatus === '1' ? 'ok' : 'error';
+
+  return {
+    hash: first.hash,
+    timestamp: timestampIso,
+    type,
+    category,
+    direction,
+    status,
+    from: txFrom,
+    to: txTo,
+    isSender,
+    counterpartyFrom,
+    counterpartyTo,
+    amount: primary.amount,
+    symbol: primary.symbol,
+    decimals: primary.decimals,
+    tokenAddress: primary.tokenAddress,
+    transfers,
+    method: 'Transfer',
+    rawMethod: 'transfer',
+    blockNumber: first.blockNumber ? Number(first.blockNumber) : null,
+    confirmations: first.confirmations ? Number(first.confirmations) : null,
+    gasUsed: first.gasUsed ? String(first.gasUsed) : '0',
+    gasPrice: first.gasPrice ? String(first.gasPrice) : '0',
+    nonce: first.nonce ? Number(first.nonce) : null,
+    value: '0',
+    _degraded: false,
+    dappName: null,
+    dappLogoURI: null,
+    dappCategory: null,
+    dappKind: null,
+    dappAction: null,
+  };
+}
 function normalizeTx(tx, transfers, userAddress, degraded) {
   const user = userAddress.toLowerCase();
   const fromHash = (tx.from?.hash || tx.from || '').toLowerCase();
@@ -263,7 +427,6 @@ function normalizeTx(tx, transfers, userAddress, degraded) {
     nonce: tx.nonce ?? null,
     value: tx.value ? String(tx.value) : '0',
     _degraded: !!degraded,
-    // DApp metadata (Etapa 2) — null si no aplica
     dappName: cls.dappName || null,
     dappLogoURI: cls.dappLogoURI || null,
     dappCategory: cls.dappCategory || null,
@@ -284,9 +447,7 @@ export async function fetchTransactionHistory(address, nextParams = null) {
   }
 
   try {
-    // ← NUEVO v2.6: esperar a que el DApp registry hidrate antes de clasificar.
-    // Primera llamada: ~500ms. Siguientes: 0ms (hydrated=true).
-    // Si falla el fetch, retorna sin bloquear (degradado, sin DApp metadata).
+    // Esperar a que el DApp registry hidrate antes de clasificar
     await hydrateDappRegistry();
 
     const cleanAddress = address.trim();
@@ -294,12 +455,21 @@ export async function fetchTransactionHistory(address, nextParams = null) {
       throw new Error('Dirección EVM inválida');
     }
 
+    // ← NUEVO v2.7: legacy tokentx SOLO en initial load
+    // Motivo: en load more, recrear pseudo-txs para hashes ya en store →
+    // overwrite del real tx por pseudo (peor dato). Legacy es solo primera
+    // página (~100 entries recientes) → cubre incoming recientes.
+    const isInitialLoad = !nextParams;
+
     const txParams = nextParams?.tx || null;
     const transferParams = nextParams?.transfers || null;
 
-    const [txRes, transfersRes] = await Promise.allSettled([
+    const [txRes, transfersRes, legacyRes] = await Promise.allSettled([
       fetchTransactions(cleanAddress, txParams),
       fetchTokenTransfers(cleanAddress, transferParams),
+      isInitialLoad
+        ? fetchLegacyTokenTransfers(cleanAddress)
+        : Promise.resolve([]),
     ]);
 
     if (txRes.status === 'rejected') {
@@ -334,6 +504,52 @@ export async function fetchTransactionHistory(address, nextParams = null) {
       return normalizeTx(tx, txTransfers, cleanAddress, degraded);
     });
 
+    // ← NUEVO v2.7: merge pseudo-txs desde legacy (solo initial load)
+    const legacyPseudoTxs = [];
+    const legacyItems =
+      legacyRes.status === 'fulfilled' ? legacyRes.value : [];
+
+    if (isInitialLoad && legacyItems.length > 0) {
+      const existingHashes = new Set(
+        normalized.map((tx) => (tx.hash || '').toLowerCase())
+      );
+
+      // Agrupar entries legacy por hash (multi-transfer mismo tx)
+      const legacyByHash = new Map();
+      legacyItems.forEach((entry) => {
+        const h = (entry.hash || '').toLowerCase();
+        if (!h) return;
+        if (!legacyByHash.has(h)) legacyByHash.set(h, []);
+        legacyByHash.get(h).push(entry);
+      });
+
+      const u = cleanAddress.toLowerCase();
+      legacyByHash.forEach((entries, hash) => {
+        // Skip si ya existe en /transactions (normalizeTx lo maneja)
+        if (existingHashes.has(hash)) return;
+
+        // Filter entries user-involving (defensive: legacy puede devolver
+        // entries donde user no aparece si hay spam)
+        const userEntries = entries.filter((e) => {
+          const from = (e.from || '').toLowerCase();
+          const to = (e.to || '').toLowerCase();
+          return from === u || to === u;
+        });
+        if (userEntries.length === 0) return;
+
+        const pseudo = buildPseudoTxFromLegacy(userEntries, cleanAddress);
+        if (pseudo) legacyPseudoTxs.push(pseudo);
+      });
+    }
+
+    // Merge + sort por timestamp desc (más reciente primero)
+    const allNormalized = [...normalized, ...legacyPseudoTxs];
+    allNormalized.sort(
+      (a, b) =>
+        new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
+    );
+
+    // nextPage: solo de txPage/transferPage (legacy no se pagina)
     const nextPage =
       txPage.nextPage || transferPage.nextPage
         ? {
@@ -343,7 +559,7 @@ export async function fetchTransactionHistory(address, nextParams = null) {
         : null;
 
     return {
-      data: normalized,
+      data: allNormalized,
       nextPage,
       error: null,
       degraded,
@@ -362,4 +578,4 @@ export async function fetchTransactionHistory(address, nextParams = null) {
       degradedReason: null,
     };
   }
-    }
+}
