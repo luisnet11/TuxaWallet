@@ -4,17 +4,16 @@ import { useWalletStore } from '../store/useWalletStore.js';
 
 /**
  * ============================================================================
- *  TUXAWALLET — BottomNav (v4 — badge cyan para incoming)
+ *  TUXAWALLET — BottomNav (v5 — badge verde per-account)
  * ============================================================================
- *  CAMBIOS v4:
- *    - NUEVO: badge cyan (🔵) cuando `hasUnseenIncoming === true`
- *      (txs recibidas no vistas por el usuario en la cuenta activa).
- *    - PRIORIDAD:
- *        1. 🔵 Cyan — incoming no visto (más urgente/emocionante)
- *        2. 🟢 Verde — confirmed outgoing no visto
- *        3. (nada) — todo al día
- *    - Cyan se limpia al abrir Activities (markIncomingSeen → hasUnseenIncoming=false).
- *    - Verde se limpia al abrir Activities (clearRecentlyConfirmed).
+ *  CAMBIOS v5:
+ *    - FIX CRÍTICO: el badge verde ahora filtra `recentlyConfirmedTxs` por
+ *      cuenta activa (`tx.accountAddress === activeAddress`). Motivo: antes
+ *      usaba `.length > 0` global → al cambiar a otra cuenta, el badge verde
+ *      de la cuenta que envió se mostraba en la nueva cuenta (bug).
+ *    - El badge cyan (incoming) sigue siendo efectivo per-account vía
+ *      `useIncomingCheck` (recomputa al cambiar cuenta).
+ *    - PRIORIDAD: cyan > verde > nada (sin cambios).
  * ============================================================================
  */
 
@@ -22,12 +21,18 @@ export default function BottomNav() {
   const navigate = useNavigate();
   const location = useLocation();
 
+  // ← NUEVO v5: activeAddress para filtros per-account
+  const activeAddress = useWalletStore(
+    (s) => s.activeAccount?.address?.toLowerCase() || ''
+  );
   const hasUnseenIncoming = useWalletStore((s) => s.hasUnseenIncoming);
   const recentlyConfirmedTxs = useWalletStore((s) => s.recentlyConfirmedTxs);
-  const hasRecentlyConfirmed = recentlyConfirmedTxs.length > 0;
 
-  // ← CAMBIO: badge según prioridad
-  // Cyan (incoming) > Verde (confirmed outgoing)
+  // ← CAMBIO v5: filtro por cuenta activa (antes: `.length > 0` global)
+  const hasRecentlyConfirmed = recentlyConfirmedTxs.some(
+    (tx) => (tx.accountAddress || '').toLowerCase() === activeAddress
+  );
+
   const badgeColor = hasUnseenIncoming
     ? 'bg-cyan-400'
     : hasRecentlyConfirmed
@@ -47,7 +52,6 @@ export default function BottomNav() {
         const isActive = location.pathname === item.path;
         const Icon = item.icon;
 
-        // Badge solo en Activities cuando hay algo relevante
         const showBadge = item.id === 'activities' && badgeColor !== null;
 
         return (
