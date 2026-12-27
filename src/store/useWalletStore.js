@@ -34,6 +34,14 @@ export const useWalletStore = create(
       // Cada item: { hash, status, symbol, amount, confirmedAt, bannerDismissed }
       recentlyConfirmedTxs: [],
 
+      // ← NUEVO: timestamp de "última vista de Activities" por cuenta (persisted)
+      // { [addressLowercase]: timestampMs }
+      lastActivitiesViewAtByAccount: {},
+
+      // ← NUEVO: flag ephemeral para badge cyan (incoming no visto)
+      // Solo refleja el estado de la CUENTA ACTIVA (recomputado por hook)
+      hasUnseenIncoming: false,
+
       autoLockMinutes: 5,
       requirePasswordOnSign: false,
 
@@ -42,6 +50,24 @@ export const useWalletStore = create(
       setAutoLockMinutes: (minutes) => set({ autoLockMinutes: minutes }),
       setRequirePasswordOnSign: (value) =>
         set({ requirePasswordOnSign: !!value }),
+
+      // ← NUEVO: set timestamp para la cuenta activa (llamado al abrir Activities)
+      setLastActivitiesViewAt: (ts) => {
+        const addr = get().activeAccount?.address?.toLowerCase();
+        if (!addr) return;
+        set((s) => ({
+          lastActivitiesViewAtByAccount: {
+            ...s.lastActivitiesViewAtByAccount,
+            [addr]: ts,
+          },
+        }));
+      },
+
+      // ← NUEVO: limpiar flag (llamado al abrir Activities)
+      markIncomingSeen: () => set({ hasUnseenIncoming: false }),
+
+      // ← NUEVO: activar flag (llamado por useIncomingCheck cuando detecta)
+      markIncomingReceived: () => set({ hasUnseenIncoming: true }),
 
       restoreBackup: (backupData) => {
         const state = get();
@@ -58,6 +84,16 @@ export const useWalletStore = create(
         const mergedFavs = [...new Set([...state.favoriteTokens, ...(backupData.favoriteTokens || [])])];
         const mergedHidden = [...new Set([...state.hiddenTokens, ...(backupData.hiddenTokens || [])])];
 
+        // ← NUEVO: inicializar timestamps para cada cuenta restaurada (evita badge
+        // para tx viejas al restaurar en dispositivo nuevo)
+        const restoredAccounts = backupData.vaultBlob?.accounts || [];
+        const newTimestamps = { ...state.lastActivitiesViewAtByAccount };
+        restoredAccounts.forEach((acc) => {
+          if (acc.address) {
+            newTimestamps[acc.address.toLowerCase()] = Date.now();
+          }
+        });
+
         set({
           vaultBlob: backupData.vaultBlob || state.vaultBlob,
           trackedTokens: mergedTokens,
@@ -67,6 +103,7 @@ export const useWalletStore = create(
           isUnlocked: false,
           activeAccount: null,
           mnemonicSession: null,
+          lastActivitiesViewAtByAccount: newTimestamps,
         });
       },
 
@@ -119,9 +156,6 @@ export const useWalletStore = create(
         }));
       },
 
-      // ← CAMBIO: añade bannerDismissed: false al confirmar
-      // Motivo: separar "banner visto en Dashboard" (dismissBanner) de
-      // "tx confirmada para badge verde" (clearRecentlyConfirmed al abrir Activities)
       addRecentlyConfirmed: (tx) => {
         set((state) => ({
           recentlyConfirmedTxs: [
@@ -131,11 +165,8 @@ export const useWalletStore = create(
         }));
       },
 
-      // ← limpia TODAS (llamado al abrir Activities → badge verde desaparece)
       clearRecentlyConfirmed: () => set({ recentlyConfirmedTxs: [] }),
 
-      // ← NUEVO: dismiss del banner (NO remueve del array, solo marca como visto)
-      // El badge verde en BottomNav SIGUE activo hasta que el usuario abra Activities
       dismissBanner: (hash) => {
         set((state) => ({
           recentlyConfirmedTxs: state.recentlyConfirmedTxs.map((tx) =>
@@ -158,25 +189,36 @@ export const useWalletStore = create(
         }
       },
 
+      // ← CAMBIO: inicializar timestamp para primera cuenta (no badge en tx viejas)
       confirmWallet: () => {
         const { pendingWallet, mnemonicSession } = get();
         if (pendingWallet && mnemonicSession) {
+          const firstAddress = pendingWallet.accounts[0]?.address?.toLowerCase();
+          const newTimestamps = firstAddress
+            ? { ...get().lastActivitiesViewAtByAccount, [firstAddress]: Date.now() }
+            : get().lastActivitiesViewAtByAccount;
           set({
             vaultBlob: pendingWallet,
             pendingWallet: null,
             isUnlocked: true,
             activeAccount: pendingWallet.accounts[0],
             trackedTokens: DEFAULT_TOKENS,
+            lastActivitiesViewAtByAccount: newTimestamps,
           });
         }
       },
 
+      // ← CAMBIO: inicializar timestamp para primera cuenta
       importExistingWallet: async (mnemonic, password) => {
         set({ isLoading: true, error: null });
         try {
           const { vaultBlob, mnemonic: cleanMnemonic } = await importWalletFromMnemonic(mnemonic, password);
           const accountsWithNames = vaultBlob.accounts.map((acc, i) => ({ ...acc, name: `Cuenta ${i}` }));
           const updatedBlob = { ...vaultBlob, accounts: accountsWithNames };
+          const firstAddress = updatedBlob.accounts[0]?.address?.toLowerCase();
+          const newTimestamps = firstAddress
+            ? { ...get().lastActivitiesViewAtByAccount, [firstAddress]: Date.now() }
+            : get().lastActivitiesViewAtByAccount;
           set({
             vaultBlob: updatedBlob,
             isUnlocked: true,
@@ -184,6 +226,7 @@ export const useWalletStore = create(
             activeAccount: updatedBlob.accounts[0],
             trackedTokens: DEFAULT_TOKENS,
             isLoading: false,
+            lastActivitiesViewAtByAccount: newTimestamps,
           });
         } catch (err) {
           set({ isLoading: false, error: err.message });
@@ -220,6 +263,7 @@ export const useWalletStore = create(
       lockWallet: () =>
         set({ isUnlocked: false, mnemonicSession: null, activeAccount: null, error: null }),
 
+      // ← CAMBIO: resetWallet limpia también los nuevos campos
       resetWallet: () =>
         set({
           vaultBlob: null,
@@ -233,9 +277,12 @@ export const useWalletStore = create(
           hiddenTokens: [],
           pendingTransactions: [],
           recentlyConfirmedTxs: [],
+          lastActivitiesViewAtByAccount: {},
+          hasUnseenIncoming: false,
           error: null,
         }),
 
+      // ← CAMBIO: inicializar timestamp para nueva cuenta
       addNewAccount: () => {
         const { vaultBlob, mnemonicSession, isLoading, isUnlocked } = get();
         if (isLoading) return;
@@ -251,10 +298,15 @@ export const useWalletStore = create(
             ...acc,
             name: acc.name || `Cuenta ${i}`,
           }));
+          const newAccountAddress = newAccounts[nextIndex]?.address?.toLowerCase();
+          const newTimestamps = newAccountAddress
+            ? { ...get().lastActivitiesViewAtByAccount, [newAccountAddress]: Date.now() }
+            : get().lastActivitiesViewAtByAccount;
           set({
             vaultBlob: { ...updatedBlob, accounts: newAccounts },
             activeAccount: newAccounts[nextIndex],
             isLoading: false,
+            lastActivitiesViewAtByAccount: newTimestamps,
           });
         } catch (err) {
           set({ isLoading: false, error: err.message });
@@ -281,7 +333,7 @@ export const useWalletStore = create(
               : activeAccount,
         });
       },
-      
+     
       getMnemonicForBackup: async (password) => {
         const { vaultBlob } = get();
         if (!vaultBlob) throw new Error('No hay billetera.');
@@ -518,6 +570,8 @@ export const useWalletStore = create(
         }
         return persistedState;
       },
+      // ← CAMBIO: persistir lastActivitiesViewAtByAccount
+      // hasUnseenIncoming NO se persiste (ephemeral)
       partialize: (state) => ({
         vaultBlob: state.vaultBlob,
         trackedTokens: state.trackedTokens,
@@ -527,7 +581,8 @@ export const useWalletStore = create(
         pendingTransactions: state.pendingTransactions,
         autoLockMinutes: state.autoLockMinutes,
         requirePasswordOnSign: state.requirePasswordOnSign,
+        lastActivitiesViewAtByAccount: state.lastActivitiesViewAtByAccount,
       }),
     }
   )
-);
+); 
