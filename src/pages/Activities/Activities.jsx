@@ -18,14 +18,21 @@ import ConnectionBanner from '../../components/ConnectionBanner.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — Activities (v7 — clearRecentlyConfirmed al montar)
+ *  TUXAWALLET — Activities (v8 — incoming check: marcar como visto al abrir)
  * ============================================================================
- *  CAMBIOS v7 (fire-and-forget):
- *    - NUEVO useEffect al montar: llama `clearRecentlyConfirmed()` del store.
- *      Motivo: al abrir Activities el usuario está viendo las txs, así que el
- *      badge verde "confirmed no vistas" en BottomNav debe desaparecer.
- *    - Sin más cambios funcionales respecto a v6 (banner unificado + filtros
- *      nuevos ya están).
+ *  CAMBIOS v8 (Incoming Notifications):
+ *    - NUEVO: al montar → setLastActivitiesViewAt(Date.now()) + markIncomingSeen().
+ *      Motivo: al abrir Activities el usuario está viendo sus txs, así que:
+ *        · Badge cyan 🔵 (incoming) → desaparece (markIncomingSeen)
+ *        · Timestamp de última vista se actualiza → próximas visits no
+ *          re-muestran badge para las mismas txs
+ *    - NUEVO cleanup: al desmontar → setLastActivitiesViewAt(Date.now())
+ *      actualizado. Motivo: si una tx llegó mientras el usuario estaba en
+ *      Activities (y no la vio), no debe mostrar badge al volver a Dashboard.
+ *    - Mantiene el clearRecentlyConfirmed() (badge verde).
+ *
+ *  CAMBIOS v7: clearRecentlyConfirmed al montar (badge verde).
+ *  CAMBIOS v6: banner unificado + filtros nuevos (dapp/contract).
  * ============================================================================
  */
 
@@ -128,7 +135,11 @@ export default function Activities() {
   const { activeAccount } = useWalletStore();
   const { transactions: cachedTxs, addTransactions } = useTransactionStore();
   const { contacts } = useAddressBookStore();
+
+  // ← CAMBIO v8: nuevos selectores
   const clearRecentlyConfirmed = useWalletStore((s) => s.clearRecentlyConfirmed);
+  const markIncomingSeen = useWalletStore((s) => s.markIncomingSeen);
+  const setLastActivitiesViewAt = useWalletStore((s) => s.setLastActivitiesViewAt);
 
   const trackedTokens = useWalletStore((s) => s.trackedTokens);
 
@@ -147,10 +158,16 @@ export default function Activities() {
 
   const displayTxs = cachedTxs[addressKey] || [];
 
-  // ← NUEVO v7: limpiar badge verde al montar
+  // ← CAMBIO v8: mount + unmount (limpiar badges + actualizar timestamp)
   useEffect(() => {
-    clearRecentlyConfirmed();
-  }, [clearRecentlyConfirmed]);
+    clearRecentlyConfirmed();      // badge verde (confirmed outgoing)
+    markIncomingSeen();            // badge cyan (incoming)
+    return () => {
+      // Al desmontar: actualizar timestamp de nuevo para no marcar como
+      // "incoming no visto" txs que llegaron mientras el usuario estaba aquí
+      setLastActivitiesViewAt(Date.now());
+    };
+  }, [clearRecentlyConfirmed, markIncomingSeen, setLastActivitiesViewAt]);
 
   const loadInitial = async (isRefresh = false) => {
     if (!addressKey) return;
@@ -244,7 +261,7 @@ export default function Activities() {
     const t = trackedTokens.find((x) => (x.address || '').toLowerCase() === lower);
     return t?.logoURI || null;
   };
-  
+ 
   return (
     <div className="max-w-md mx-auto min-h-screen bg-gray-950 text-white flex flex-col relative pb-10">
       <header className="p-4 flex items-center justify-between bg-gray-950 z-20 sticky top-0 border-b border-white/5">
@@ -455,4 +472,4 @@ export default function Activities() {
       />
     </div>
   );
-}
+} 
