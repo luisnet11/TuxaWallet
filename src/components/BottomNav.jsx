@@ -4,16 +4,17 @@ import { useWalletStore } from '../store/useWalletStore.js';
 
 /**
  * ============================================================================
- *  TUXAWALLET — BottomNav (v3 — solo badge verde)
+ *  TUXAWALLET — BottomNav (v4 — badge cyan para incoming)
  * ============================================================================
- *  CAMBIOS v3:
- *    - QUITADO: badge amarillo (pendingTransactions). Motivo: Activities NO
- *      muestra pending (solo Blockscout). Badge amarillo era confuso porque
- *      apuntaba a un lugar donde el usuario no veía la tx.
- *    - MANTENIDO: badge verde (recentlyConfirmedTxs). SÍ tiene sentido porque
- *      las confirmed SÍ aparecen en Activities (vía Blockscout).
- *    - Pending visibility = modal (abierto) + Dashboard widget (>5s). Fuera
- *      de Activities. Coherente con la arquitectura.
+ *  CAMBIOS v4:
+ *    - NUEVO: badge cyan (🔵) cuando `hasUnseenIncoming === true`
+ *      (txs recibidas no vistas por el usuario en la cuenta activa).
+ *    - PRIORIDAD:
+ *        1. 🔵 Cyan — incoming no visto (más urgente/emocionante)
+ *        2. 🟢 Verde — confirmed outgoing no visto
+ *        3. (nada) — todo al día
+ *    - Cyan se limpia al abrir Activities (markIncomingSeen → hasUnseenIncoming=false).
+ *    - Verde se limpia al abrir Activities (clearRecentlyConfirmed).
  * ============================================================================
  */
 
@@ -21,8 +22,17 @@ export default function BottomNav() {
   const navigate = useNavigate();
   const location = useLocation();
 
+  const hasUnseenIncoming = useWalletStore((s) => s.hasUnseenIncoming);
   const recentlyConfirmedTxs = useWalletStore((s) => s.recentlyConfirmedTxs);
   const hasRecentlyConfirmed = recentlyConfirmedTxs.length > 0;
+
+  // ← CAMBIO: badge según prioridad
+  // Cyan (incoming) > Verde (confirmed outgoing)
+  const badgeColor = hasUnseenIncoming
+    ? 'bg-cyan-400'
+    : hasRecentlyConfirmed
+      ? 'bg-green-400'
+      : null;
 
   const navItems = [
     { id: 'home', icon: Home, label: 'Inicio', path: '/dashboard' },
@@ -37,8 +47,8 @@ export default function BottomNav() {
         const isActive = location.pathname === item.path;
         const Icon = item.icon;
 
-        // Badge solo en Actividades si hay confirmed no vistas
-        const showBadge = item.id === 'activities' && hasRecentlyConfirmed;
+        // Badge solo en Activities cuando hay algo relevante
+        const showBadge = item.id === 'activities' && badgeColor !== null;
 
         return (
           <button
@@ -51,7 +61,9 @@ export default function BottomNav() {
             <div className="relative">
               <Icon size={22} />
               {showBadge && (
-                <span className="absolute -top-0.5 -right-1 w-2.5 h-2.5 rounded-full bg-green-400 border-2 border-gray-950" />
+                <span
+                  className={`absolute -top-0.5 -right-1 w-2.5 h-2.5 rounded-full ${badgeColor} border-2 border-gray-950`}
+                />
               )}
             </div>
             <span className="text-[10px] font-medium">{item.label}</span>
