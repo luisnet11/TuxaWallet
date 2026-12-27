@@ -13,23 +13,19 @@ import TxIcon from './TxIcon.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — PendingTransactions (v5 — banner dismiss + umbral 8s)
+ *  TUXAWALLET — PendingTransactions (v6 — filtro per-account)
  * ============================================================================
- *  CAMBIOS v5:
- *    - FIX CRÍTICO: banner auto-dismiss ahora usa `dismissBanner(hash)` en
- *      vez de `removeRecentlyConfirmed(hash)`. Motivo: removeRecentlyConfirmed
- *      (eliminado del store en este bloque) quitaba el item del array →
- *      badge verde en BottomNav desaparecía también aunque el usuario NO
- *      hubiera abierto Activities. Ahora:
- *        · dismissBanner solo marca bannerDismissed: true
- *        · badge verde sigue activo (recentlyConfirmedTxs.length > 0)
- *        · badge verde se limpia solo cuando user abre Activities
- *          (clearRecentlyConfirmed)
- *    - Banner lee `recentlyConfirmedTxs.filter(!bannerDismissed)` para no
- *      re-mostrarse si ya fue dismissed.
- *    - UMBRAL: 5s → 8s. Motivo: txs que tardan 5-7s mostraban widget 1-2s
- *      y desaparecían (flash visual). Con 8s: solo txs realmente lentas
- *      muestran widget (progreso real).
+ *  CAMBIOS v6:
+ *    - FIX CRÍTICO: `displayedPending` y `lastConfirmed` ahora filtran por
+ *      cuenta activa (`tx.accountAddress === activeAddress`). Motivo: sin
+ *      esto, los pending/banner de otras cuentas se mostraban al cambiar
+ *      de cuenta (bug).
+ *    - Pending de cuenta A NO aparece en Dashboard de cuenta B.
+ *    - Banner de cuenta A NO aparece en Dashboard de cuenta B.
+ *    - Polling sigue siendo global (App.jsx) → detecta confirmaciones de
+ *      todas las cuentas (correcto).
+ *
+ *  CAMBIOS v5: bannerDismissed + umbral 8s.
  * ============================================================================
  */
 
@@ -45,6 +41,10 @@ function getPendingBubble(tx) {
 export default function PendingTransactions() {
   const navigate = useNavigate();
 
+  // ← NUEVO v6: activeAddress
+  const activeAddress = useWalletStore(
+    (s) => s.activeAccount?.address?.toLowerCase() || ''
+  );
   const pendingTransactions = useWalletStore((s) => s.pendingTransactions);
   const recentlyConfirmedTxs = useWalletStore((s) => s.recentlyConfirmedTxs);
   const dismissBanner = useWalletStore((s) => s.dismissBanner);
@@ -52,11 +52,17 @@ export default function PendingTransactions() {
 
   const [tick, setTick] = useState(0);
 
-  // ← CAMBIO: filtro `!bannerDismissed` + slice(-1)[0]
+  // ← CAMBIO v6: filtro por cuenta activa también
   const lastConfirmed =
-    recentlyConfirmedTxs.filter((tx) => !tx.bannerDismissed).slice(-1)[0] || null;
+    recentlyConfirmedTxs
+      .filter(
+        (tx) =>
+          !tx.bannerDismissed &&
+          (!activeAddress ||
+            (tx.accountAddress || '').toLowerCase() === activeAddress)
+      )
+      .slice(-1)[0] || null;
 
-  // ← CAMBIO: auto-dismiss usa dismissBanner (no removeRecentlyConfirmed)
   useEffect(() => {
     if (!lastConfirmed) return;
     const timeout = setTimeout(() => {
@@ -70,14 +76,21 @@ export default function PendingTransactions() {
     return () => clearInterval(interval);
   }, []);
 
-  // ← CAMBIO: umbral 5s → 8s
+  // ← CAMBIO v6: filtro por cuenta activa + complejas/age>8s
   const displayedPending = useMemo(() => {
     return pendingTransactions.filter((tx) => {
+      // Filtro per-account
+      if (
+        activeAddress &&
+        (tx.accountAddress || '').toLowerCase() !== activeAddress
+      ) {
+        return false;
+      }
       if (tx.isComplex) return true;
       const age = Date.now() - (tx.sentAt || tx.timestamp || 0);
       return age > 8000;
     });
-  }, [pendingTransactions, tick]);
+  }, [pendingTransactions, tick, activeAddress]);
 
   const getCustomLogoURI = (tokenAddress) => {
     if (!tokenAddress) return null;
@@ -95,13 +108,12 @@ export default function PendingTransactions() {
     ? Math.floor((Date.now() - (primary.sentAt || primary.timestamp || 0)) / 1000)
     : 0;
 
-  // ← CAMBIO: dismissBanner (no removeRecentlyConfirmed)
   const handleDismissBanner = () => {
     if (lastConfirmed) {
       dismissBanner(lastConfirmed.hash);
     }
   };
- 
+  
   return (
     <div className="mt-6 mb-2 space-y-2">
       {/* Banner: recién confirmada (auto-dismiss 8s, X dismiss) */}
@@ -201,4 +213,4 @@ export default function PendingTransactions() {
       )}
     </div>
   );
-} 
+}
