@@ -4,26 +4,15 @@ import { getTuxaPublicClient } from '../services/viemClient.js';
 
 /**
  * ============================================================================
- *  TUXAWALLET — usePendingPolling (NUEVO)
+ *  TUXAWALLET — usePendingPolling (v2 — pasa accountAddress al confirmar)
  * ============================================================================
- *  Propósito: Polling GLOBAL de receipts para las `pendingTransactions` activas.
- *             Detecta confirmación y actualiza los stores en consecuencia.
- *
- *  DÓNDE SE LLAMA: `App.jsx` → `AppContent` → `usePendingPolling()`
- *                  (una sola vez, mientras `isUnlocked` sea true)
- *
- *  POR QUÉ GLOBAL Y NO EN PendingTransactions:
- *    · Antes: el polling vivía en el componente PendingTransactions (Dashboard).
- *      Al navegar a otra pantalla → Dashboard se desmonta → polling se detenía
- *      → las txs no se marcaban como confirmadas hasta volver a Dashboard.
- *    · Ahora: polling a nivel App → activo en TODAS las pantallas. Sin bug.
- *
- *  COMPORTAMIENTO:
- *    · Corre cada 4s mientras `isUnlocked === true`.
- *    · Tick inmediato al montar (por si hay pendings al iniciar sesión).
- *    · Al detectar receipt: removePendingTransaction + addRecentlyConfirmed.
- *    · Limpieza al bloquear wallet (`isUnlocked` false) → clearInterval.
- *    · No re-renderiza nada. Solo actualiza Zustand stores.
+ *  CAMBIOS v2:
+ *    - FIX CRÍTICO: al confirmar, ahora pasa `accountAddress: tx.accountAddress`
+ *      al `addRecentlyConfirmed`. Motivo: sin esto, la confirmación se
+ *      atribuía al `activeAccount` DEL MOMENTO DE CONFIRMAR (podía ser otra
+ *      cuenta si el user cambió), generando badge verde en cuenta incorrecta.
+ *    - Fallback: si tx.accountAddress es null (pending viejo), addRecentlyConfirmed
+ *      hará fallback a activeAccount (comportamiento previo).
  * ============================================================================
  */
 
@@ -41,7 +30,6 @@ export default function usePendingPolling() {
     const tick = async () => {
       if (cancelled) return;
 
-      // Leer estado fresco del store (no captura stale)
       const pending = useWalletStore.getState().pendingTransactions || [];
       if (pending.length === 0) return;
 
@@ -57,6 +45,9 @@ export default function usePendingPolling() {
               amount: tx.amount,
               tokenAddress: tx.tokenAddress || null,
               isComplex: tx.isComplex || false,
+              // ← NUEVO v2: atribuir a la cuenta que originó el envío
+              // (no a la activeAccount del momento de confirmar)
+              accountAddress: tx.accountAddress || null,
             });
           }
         } catch (e) {
@@ -66,7 +57,6 @@ export default function usePendingPolling() {
     };
 
     const interval = setInterval(tick, POLL_INTERVAL_MS);
-    // Tick inmediato al montar
     tick();
 
     return () => {
