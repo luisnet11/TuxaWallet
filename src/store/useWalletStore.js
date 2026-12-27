@@ -30,16 +30,13 @@ export const useWalletStore = create(
       hiddenTokens: [],
       pendingTransactions: [],
 
-      // Ephemeral: se limpia al abrir Activities. NO persiste.
-      // Cada item: { hash, status, symbol, amount, confirmedAt, bannerDismissed }
+      // Ephemeral. Cada item: { hash, status, symbol, amount, confirmedAt, bannerDismissed, accountAddress }
       recentlyConfirmedTxs: [],
 
-      // ← NUEVO: timestamp de "última vista de Activities" por cuenta (persisted)
       // { [addressLowercase]: timestampMs }
       lastActivitiesViewAtByAccount: {},
 
-      // ← NUEVO: flag ephemeral para badge cyan (incoming no visto)
-      // Solo refleja el estado de la CUENTA ACTIVA (recomputado por hook)
+      // Flag ephemeral para badge cyan (recomputado por useIncomingCheck)
       hasUnseenIncoming: false,
 
       autoLockMinutes: 5,
@@ -51,7 +48,6 @@ export const useWalletStore = create(
       setRequirePasswordOnSign: (value) =>
         set({ requirePasswordOnSign: !!value }),
 
-      // ← NUEVO: set timestamp para la cuenta activa (llamado al abrir Activities)
       setLastActivitiesViewAt: (ts) => {
         const addr = get().activeAccount?.address?.toLowerCase();
         if (!addr) return;
@@ -63,10 +59,7 @@ export const useWalletStore = create(
         }));
       },
 
-      // ← NUEVO: limpiar flag (llamado al abrir Activities)
       markIncomingSeen: () => set({ hasUnseenIncoming: false }),
-
-      // ← NUEVO: activar flag (llamado por useIncomingCheck cuando detecta)
       markIncomingReceived: () => set({ hasUnseenIncoming: true }),
 
       restoreBackup: (backupData) => {
@@ -84,8 +77,6 @@ export const useWalletStore = create(
         const mergedFavs = [...new Set([...state.favoriteTokens, ...(backupData.favoriteTokens || [])])];
         const mergedHidden = [...new Set([...state.hiddenTokens, ...(backupData.hiddenTokens || [])])];
 
-        // ← NUEVO: inicializar timestamps para cada cuenta restaurada (evita badge
-        // para tx viejas al restaurar en dispositivo nuevo)
         const restoredAccounts = backupData.vaultBlob?.accounts || [];
         const newTimestamps = { ...state.lastActivitiesViewAtByAccount };
         restoredAccounts.forEach((acc) => {
@@ -136,7 +127,9 @@ export const useWalletStore = create(
         });
       },
 
+      // ← CAMBIO: captura activeAccount al enviar (para polling sepa el origen)
       addPendingTransaction: (tx) => {
+        const accountAddress = get().activeAccount?.address?.toLowerCase() || null;
         set((state) => ({
           pendingTransactions: [
             ...state.pendingTransactions,
@@ -145,6 +138,7 @@ export const useWalletStore = create(
               timestamp: Date.now(),
               sentAt: Date.now(),
               isComplex: tx.isComplex ?? false,
+              accountAddress,
             },
           ],
         }));
@@ -156,16 +150,33 @@ export const useWalletStore = create(
         }));
       },
 
+      // ← CAMBIO: usa accountAddress del tx (polling) o fallback a activeAccount
       addRecentlyConfirmed: (tx) => {
+        const accountAddress =
+          (tx.accountAddress && String(tx.accountAddress).toLowerCase()) ||
+          get().activeAccount?.address?.toLowerCase() ||
+          null;
         set((state) => ({
           recentlyConfirmedTxs: [
             ...state.recentlyConfirmedTxs,
-            { ...tx, confirmedAt: Date.now(), bannerDismissed: false },
+            { ...tx, confirmedAt: Date.now(), bannerDismissed: false, accountAddress },
           ],
         }));
       },
 
-      clearRecentlyConfirmed: () => set({ recentlyConfirmedTxs: [] }),
+      // ← CAMBIO: filtra por cuenta activa (no borra items de otras cuentas)
+      clearRecentlyConfirmed: () => {
+        const activeAddr = get().activeAccount?.address?.toLowerCase();
+        if (!activeAddr) {
+          set({ recentlyConfirmedTxs: [] });
+          return;
+        }
+        set((state) => ({
+          recentlyConfirmedTxs: state.recentlyConfirmedTxs.filter(
+            (tx) => (tx.accountAddress || '').toLowerCase() !== activeAddr
+          ),
+        }));
+      },
 
       dismissBanner: (hash) => {
         set((state) => ({
@@ -189,7 +200,6 @@ export const useWalletStore = create(
         }
       },
 
-      // ← CAMBIO: inicializar timestamp para primera cuenta (no badge en tx viejas)
       confirmWallet: () => {
         const { pendingWallet, mnemonicSession } = get();
         if (pendingWallet && mnemonicSession) {
@@ -208,7 +218,6 @@ export const useWalletStore = create(
         }
       },
 
-      // ← CAMBIO: inicializar timestamp para primera cuenta
       importExistingWallet: async (mnemonic, password) => {
         set({ isLoading: true, error: null });
         try {
@@ -263,7 +272,6 @@ export const useWalletStore = create(
       lockWallet: () =>
         set({ isUnlocked: false, mnemonicSession: null, activeAccount: null, error: null }),
 
-      // ← CAMBIO: resetWallet limpia también los nuevos campos
       resetWallet: () =>
         set({
           vaultBlob: null,
@@ -282,7 +290,6 @@ export const useWalletStore = create(
           error: null,
         }),
 
-      // ← CAMBIO: inicializar timestamp para nueva cuenta
       addNewAccount: () => {
         const { vaultBlob, mnemonicSession, isLoading, isUnlocked } = get();
         if (isLoading) return;
@@ -570,8 +577,6 @@ export const useWalletStore = create(
         }
         return persistedState;
       },
-      // ← CAMBIO: persistir lastActivitiesViewAtByAccount
-      // hasUnseenIncoming NO se persiste (ephemeral)
       partialize: (state) => ({
         vaultBlob: state.vaultBlob,
         trackedTokens: state.trackedTokens,
