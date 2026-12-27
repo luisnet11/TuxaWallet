@@ -8,6 +8,7 @@ import {
 import { useWalletStore } from '../../store/useWalletStore.js';
 import { useBalances } from '../../hooks/useBalances.js';
 import { useDelayedFlag } from '../../hooks/useDelayedFlag.js';
+import useIncomingCheck from '../../hooks/useIncomingCheck.js';
 import { fetchSponsoredGasStatus } from '../../services/gas.service.js';
 import { fetchTokenPrices } from '../../services/token.service.js';
 import { toUsdNumber, formatUsd } from '../../utils/formatBalance.js';
@@ -22,11 +23,12 @@ import ConnectionBanner from '../../components/ConnectionBanner.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — Dashboard (v5 — ConnectionBanner unificado)
+ *  TUXAWALLET — Dashboard (v6 — incoming check)
  * ============================================================================
- *  CAMBIOS v5:
- *    - Reemplazado OfflineBanner (nuevo) → ConnectionBanner (unificado).
- *    - El banner aparece antes del card de saldo total.
+ *  CAMBIOS v6:
+ *    - NUEVO: llama `useIncomingCheck()` al montar. Detecta incoming txs
+ *      nuevas (post lastActivitiesViewAt) y activa `hasUnseenIncoming` →
+ *      badge cyan 🔵 en BottomNav Activities.
  * ============================================================================
  */
 
@@ -43,6 +45,9 @@ export default function Dashboard() {
       addNewAccount: s.addNewAccount, isUnlocked: s.isUnlocked, fiatCurrency: s.fiatCurrency
     }))
   );
+
+  // ← NUEVO v6: incoming check (badge cyan si detecta incoming nuevas)
+  useIncomingCheck();
 
   const { entry, isInitialLoading, isRefreshing, refetch } = useBalances();
   const showSkeleton = useDelayedFlag(isInitialLoading, 200);
