@@ -15,10 +15,21 @@ import ConnectionBanner from '../../components/ConnectionBanner.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — Assets (v3 — ConnectionBanner unificado)
+ *  TUXAWALLET — Assets (v4 — preserva amount/fiat al volver a Send)
  * ============================================================================
- *  CAMBIOS v3:
- *    - Reemplazado OfflineBanner → ConnectionBanner.
+ *  CAMBIOS v4:
+ *    - FIX CRÍTICO: `handleTokenClick` ahora preserva `amount` y `fiat`
+ *      cuando `returnTo === 'send'`. Antes: solo preservaba `address`,
+ *      causando que el usuario perdiera la cantidad tecleada al cambiar de
+ *      token en Send (bug reportado por Director).
+ *    - Query params leídos al montar: `address`, `amount`, `fiat` (nuevos).
+ *    - El navigation de vuelta a Send usa `URLSearchParams` completo (no
+ *      concatenación manual) → más robusto.
+ *
+ *  NOTA sobre tokens NO tracked:
+ *    Si el usuario selecciona un token que no está en trackedTokens (raro
+ *    en esta página), el fallback en Send será 'native'. El amount se
+ *    preserva igual pero puede confundir. Se acepta como trade-off.
  * ============================================================================
  */
 
@@ -27,6 +38,9 @@ export default function Assets() {
   const [searchParams] = useSearchParams();
   const returnTo = searchParams.get('returnTo');
   const addressParam = searchParams.get('address');
+  // ← NUEVO v4: leer amount y fiat para preservar en retorno a Send
+  const amountParam = searchParams.get('amount');
+  const fiatParam = searchParams.get('fiat');
 
   const { trackedTokens, fiatCurrency, favoriteTokens, hiddenTokens } = useWalletStore();
 
@@ -115,10 +129,16 @@ export default function Assets() {
     return result;
   }, [allTokens, searchTerm, hideZero, sortOption, favoriteTokens, entry]);
 
+  // ← FIX v4: preserva amount y fiat al volver a Send
   const handleTokenClick = (token) => {
     if (returnTo === 'send') {
-      const addrParam = addressParam ? `&address=${addressParam}` : '';
-      navigate(`/send?token=${token.address}${addrParam}`);
+      const params = new URLSearchParams();
+      params.set('token', token.address);
+      if (addressParam) params.set('address', addressParam);
+      // ← NUEVO: preservar los campos del Send
+      if (amountParam) params.set('amount', amountParam);
+      if (fiatParam) params.set('fiat', fiatParam);
+      navigate(`/send?${params.toString()}`);
     } else {
       navigate(`/token-detail?address=${token.address}`);
     }
