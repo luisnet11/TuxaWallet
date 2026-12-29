@@ -23,13 +23,11 @@ import ConnectionBanner from '../../components/ConnectionBanner.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — Dashboard (v7 — formatFiat con fiatCurrency)
+ *  TUXAWALLET — Dashboard (v8 — filtro hidden accounts)
  * ============================================================================
- *  CAMBIOS v7 (Fase 1 fiat fix):
- *    - Reemplazado `formatUsd(totalUsd)` por `formatFiat(totalUsd, fiatCurrency)`
- *      para respetar la moneda fiat seleccionada por el usuario.
- *    - `fiatCurrency` ya estaba disponible vía useWalletStore (shallow).
- *    - `fetchTokenPrices` ya recibe fiatCurrency → prices ya vienen en fiat correcto.
+ *  CAMBIOS v8 (Fase 2 accounts):
+ *    - FIX: el account switcher dropdown filtra `!acc.hidden` (cuentas
+ *      ocultas por deleteAccount no aparecen en el menú).
  * ============================================================================
  */
 
@@ -166,6 +164,9 @@ export default function Dashboard() {
     );
   };
 
+  // ← NUEVO v8: filtro de cuentas ocultas
+  const visibleAccounts = (vaultBlob?.accounts || []).filter((acc) => !acc.hidden);
+
   return (
     <div className="max-w-md mx-auto min-h-screen bg-gray-950 text-white flex flex-col relative pb-24">
       <header className="p-4 flex justify-between items-center bg-gray-950 z-20 relative">
@@ -196,7 +197,8 @@ export default function Dashboard() {
           {showAccountMenu && (
             <div className="absolute top-full left-0 mt-2 w-64 bg-gray-900 border border-white/10 rounded-xl shadow-xl overflow-hidden z-50">
               <div className="max-h-48 overflow-y-auto p-2 space-y-1">
-                {vaultBlob?.accounts.map((acc) => (
+                {/* ← CAMBIO v8: filtro hidden */}
+                {visibleAccounts.map((acc) => (
                   <button
                     key={acc.index}
                     onClick={() => { setActiveAccount(acc.index); setShowAccountMenu(false); }}
