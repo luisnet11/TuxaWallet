@@ -1,37 +1,33 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  ChevronLeft,
-  Edit2,
-  Check,
-  Eye,
-  Key,
-  Globe,
-  User,
-  AlertTriangle,
-  X,
-  Download,
-  Clock,
-  ShieldCheck,
-  Link2,
+  ChevronLeft, ChevronRight,
+  Edit2, Check, Eye, Key, Globe, User, AlertTriangle, X, Download,
+  Clock, ShieldCheck, Link2, Copy, Trash2, Plus,
 } from 'lucide-react';
 import { useWalletStore } from '../../store/useWalletStore.js';
 import { useAddressBookStore } from '../../store/useAddressBookStore.js';
 import { useProviderPermissionsStore } from '../../store/useProviderPermissionsStore.js';
 import { createBackupFile } from '../../services/backup.service.js';
 import { tuxaProvider } from '../../services/walletProvider.js';
+import { findFiatByCode } from '../../config/fiats.config.js';
+import FiatSelectorModal from '../../components/FiatSelectorModal.jsx';
 import AccountAvatar from '../../components/AccountAvatar.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — Settings (v4 — paranoid mode + DApps conectadas)
+ *  TUXAWALLET — Settings (v5 — rewrite matching mockup Gemini)
  * ============================================================================
- *  CAMBIOS v4 (Tier 2 — Items 9 + 10b):
- *    - NUEVA sección "Confirmación al Firmar" (toggle requirePasswordOnSign).
- *    - NUEVA sección "DApps Conectadas" (lista + desconectar individual/todas).
- *
- *  CAMBIOS v3 (Tier 2 — Item 8): Auto-bloqueo configurable.
- *  CAMBIOS v2 (Tier 1): rate limiting en Reveal Seed.
+ *  CAMBIOS v5 (Fase 2 accounts + mockup Gemini):
+ *    - REDISEÑO visual: header con subtitle "Red Tuxachain • Activa"
+ *    - Fiat: dropdown que abre FiatSelectorModal (antes radios apilados)
+ *    - Cuentas: rename inline con FIX (e.stopPropagation en actions) +
+ *      delete button + copy address + "+ Añadir" en header
+ *    - Auto-lock: native <select> (antes radios)
+ *    - Modo seguro: toggle + status "Activado"/"Desactivado"
+ *    - DApps: empty state cuando no hay; lista cuando hay
+ *    - Seed phrase: row sobria (no caja roja grande)
+ *    - Filtra cuentas hidden en la lista
  * ============================================================================
  */
 
@@ -42,44 +38,42 @@ const SEED_ATTEMPTS_KEY = 'tuxa_seed_failed_attempts';
 
 const AUTO_LOCK_OPTIONS = [
   { value: 1, label: '1 minuto' },
-  { value: 5, label: '5 minutos (recomendado)' },
+  { value: 5, label: '5 minutos' },
   { value: 15, label: '15 minutos' },
   { value: 30, label: '30 minutos' },
-  { value: null, label: 'Nunca (no recomendado)' },
+  { value: null, label: 'Nunca' },
 ];
 
 export default function Settings() {
   const navigate = useNavigate();
   const {
-    vaultBlob,
-    activeAccount,
-    setActiveAccount,
-    updateAccountName,
-    fiatCurrency,
-    setFiatCurrency,
+    vaultBlob, activeAccount, setActiveAccount, updateAccountName,
+    fiatCurrency, setFiatCurrency,
     getMnemonicForBackup,
-    autoLockMinutes,
-    setAutoLockMinutes,
-    requirePasswordOnSign,
-    setRequirePasswordOnSign,
+    autoLockMinutes, setAutoLockMinutes,
+    requirePasswordOnSign, setRequirePasswordOnSign,
+    addNewAccount, deleteAccount,
   } = useWalletStore();
   const { contacts } = useAddressBookStore();
   const connectedDapps = useProviderPermissionsStore((s) => s.connectedDapps);
 
+  // UI state
   const [editingIndex, setEditingIndex] = useState(null);
   const [editName, setEditName] = useState('');
-  const [fiat, setFiat] = useState(fiatCurrency);
+  const [showFiatModal, setShowFiatModal] = useState(false);
+  const [copiedAddress, setCopiedAddress] = useState(null);
 
+  // Seed modal state
   const [showSeedModal, setShowSeedModal] = useState(false);
   const [password, setPassword] = useState('');
   const [seedError, setSeedError] = useState('');
   const [revealedMnemonic, setRevealedMnemonic] = useState('');
   const [isVerifying, setIsVerifying] = useState(false);
-
   const [seedFailedAttempts, setSeedFailedAttempts] = useState(0);
   const [seedLockoutUntil, setSeedLockoutUntil] = useState(0);
   const [seedTimeLeft, setSeedTimeLeft] = useState(0);
 
+  // Seed lockout persistence + countdown
   useEffect(() => {
     const storedLockout = localStorage.getItem(SEED_LOCKOUT_KEY);
     const storedAttempts = localStorage.getItem(SEED_ATTEMPTS_KEY);
@@ -110,18 +104,52 @@ export default function Settings() {
 
   const isSeedLockedOut = seedLockoutUntil > Date.now();
 
-  const handleSaveName = (index) => {
+  // Account handlers
+  const startEdit = (acc) => {
+    setEditingIndex(acc.index);
+    setEditName(acc.name || `Cuenta ${acc.index}`);
+  };
+
+  const saveEdit = (index) => {
     if (editName.trim()) {
       updateAccountName(index, editName.trim());
     }
     setEditingIndex(null);
+    setEditName('');
   };
 
-  const handleChangeFiat = (currency) => {
-    setFiat(currency);
-    setFiatCurrency(currency);
+  const cancelEdit = () => {
+    setEditingIndex(null);
+    setEditName('');
   };
 
+  const handleDelete = (index, name) => {
+    const visible = (vaultBlob?.accounts || []).filter((a) => !a.hidden);
+    if (visible.length <= 1) {
+      alert('No puedes ocultar la última cuenta visible.');
+      return;
+    }
+    const confirmed = window.confirm(
+      `¿Ocultar "${name || `Cuenta ${index}`}"?\n\nLa cuenta se ocultará de la lista. No aparecerá en el menú de cuentas.\n\n¿Continuar?`
+    );
+    if (!confirmed) return;
+    deleteAccount(index);
+    setEditingIndex(null);
+    setEditName('');
+  };
+
+  const handleCopyAddress = (address) => {
+    if (!address) return;
+    navigator.clipboard.writeText(address);
+    setCopiedAddress(address);
+    setTimeout(() => setCopiedAddress((a) => (a === address ? null : a)), 2000);
+  };
+
+  const handleAddAccount = () => {
+    addNewAccount();
+  };
+
+  // Auto-lock handler
   const handleAutoLockChange = (value) => {
     if (value === null) {
       const confirmed = window.confirm(
@@ -132,6 +160,7 @@ export default function Settings() {
     setAutoLockMinutes(value);
   };
 
+  // Seed handlers
   const handleRevealSeed = async (e) => {
     e.preventDefault();
     setSeedError('');
@@ -173,6 +202,7 @@ export default function Settings() {
     setSeedError('');
   };
 
+  // Backup handler
   const handleExportBackup = async () => {
     const pwd = prompt('Crea una contraseña segura para cifrar el archivo de respaldo:');
     if (!pwd) return;
@@ -214,7 +244,7 @@ export default function Settings() {
     }
   };
 
-  // ← NUEVO Tier 2 — Item 10b: handlers de DApps
+  // DApps handlers
   const handleDisconnectDapp = (origin) => {
     if (tuxaProvider) {
       tuxaProvider.disconnect(origin);
@@ -231,254 +261,326 @@ export default function Settings() {
     }
   };
 
-  const FIAT_OPTIONS = [
-    { id: 'usd', label: 'USD - Dólar Estadounidense' },
-    { id: 'eur', label: 'EUR - Euro' },
-    { id: 'ves', label: 'VES - Bolívar Venezolano' },
-  ];
- 
-  return (
-    <div className="max-w-md mx-auto min-h-screen bg-gray-950 text-white flex flex-col relative pb-10">
-      <header className="p-4 flex items-center space-x-3 bg-gray-950 z-10 sticky top-0 border-b border-white/5">
-        <button
-          onClick={() => navigate('/dashboard')}
-          className="p-2 bg-gray-900 rounded-lg hover:bg-gray-800 transition-colors"
-        >
-          <ChevronLeft size={20} />
-        </button>
-        <h1 className="text-xl font-bold">Ajustes</h1>
-      </header>
+  // Derived
+  const visibleAccounts = (vaultBlob?.accounts || []).filter((a) => !a.hidden);
+  const currentFiat = findFiatByCode(fiatCurrency) || {
+    code: 'usd',
+    name: 'Dólar Estadounidense',
+  };
+  const activeAutoLock = AUTO_LOCK_OPTIONS.find((o) => o.value === autoLockMinutes);
+  
+return (
+  <div className="max-w-md mx-auto min-h-screen bg-gray-950 text-white flex flex-col relative pb-10">
+    {/* Header */}
+    <header className="p-4 flex items-center justify-between bg-gray-950 z-10 sticky top-0 border-b border-white/5">
+      <button
+        onClick={() => navigate('/dashboard')}
+        className="p-2 bg-gray-900 rounded-lg hover:bg-gray-800 transition-colors"
+      >
+        <ChevronLeft size={20} />
+      </button>
+      <div className="flex flex-col items-center flex-1">
+        <h1 className="text-lg font-bold">Ajustes</h1>
+        <p className="text-[10px] text-gray-500 flex items-center gap-1">
+          Red Tuxachain
+          <span className="text-green-400">•</span>
+          <span className="text-green-400">Activa</span>
+        </p>
+      </div>
+      <div className="w-10"></div>
+    </header>
 
-      <main className="flex-1 px-4 py-6 overflow-y-auto">
-        {/* SECCIÓN 1: GENERAL */}
-        <section className="mb-8">
-          <div className="flex items-center space-x-2 mb-4">
-            <Globe size={18} className="text-purple-400" />
-            <h2 className="text-sm font-bold text-gray-300 uppercase tracking-wider">
-              General
-            </h2>
-          </div>
-          <div className="bg-gray-900 border border-white/5 rounded-2xl p-4">
-            <p className="text-sm text-gray-400 mb-3">Moneda para mostrar saldos</p>
-            <div className="space-y-2">
-              {FIAT_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  onClick={() => handleChangeFiat(opt.id)}
-                  className={`w-full flex items-center justify-between p-3 rounded-xl transition-colors ${
-                    fiat === opt.id
-                      ? 'bg-purple-600/20 border border-purple-500/30 text-white'
-                      : 'bg-gray-950 text-gray-400 hover:bg-gray-800'
-                  }`}
-                >
-                  <span>{opt.label}</span>
-                  {fiat === opt.id && (
-                    <Check size={16} className="text-purple-400" />
-                  )}
-                </button>
-              ))}
+    <main className="flex-1 px-4 py-6 overflow-y-auto space-y-6">
+      {/* GENERAL */}
+      <section>
+        <div className="flex items-center space-x-2 mb-3">
+          <Globe size={16} className="text-purple-400" />
+          <h2 className="text-xs font-bold text-gray-400 uppercase tracking-wider">
+            General
+          </h2>
+        </div>
+        <div className="bg-gray-900 border border-white/5 rounded-2xl divide-y divide-white/5">
+          {/* Moneda principal → abre FiatSelectorModal */}
+          <button
+            onClick={() => setShowFiatModal(true)}
+            className="w-full flex items-center justify-between p-4 hover:bg-white/5 transition-colors text-left"
+          >
+            <div className="flex-1">
+              <p className="text-sm font-medium text-white">Moneda principal</p>
+              <p className="text-xs text-gray-400 mt-0.5">
+                {currentFiat.code.toUpperCase()} - {currentFiat.name}
+              </p>
             </div>
+            <div className="flex items-center space-x-2 text-purple-400">
+              <span className="text-xs font-medium">Cambiar</span>
+              <ChevronRight size={16} className="text-gray-600" />
+            </div>
+          </button>
+          {/* Red predeterminada (info) */}
+          <div className="flex items-center justify-between p-4">
+            <div>
+              <p className="text-sm font-medium text-white">Red predeterminada</p>
+              <p className="text-xs text-gray-400 mt-0.5">Tuxachain (Única)</p>
+            </div>
+            <span className="text-xs text-gray-500 bg-gray-800 px-2 py-1 rounded">
+              Mainnet
+            </span>
           </div>
-        </section>
+        </div>
+      </section>
 
-        {/* SECCIÓN 2: MIS CUENTAS */}
-        <section className="mb-8">
-          <div className="flex items-center space-x-2 mb-4">
-            <User size={18} className="text-purple-400" />
-            <h2 className="text-sm font-bold text-gray-300 uppercase tracking-wider">
-              Mis Cuentas
+      {/* MIS CUENTAS */}
+      <section>
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center space-x-2">
+            <User size={16} className="text-purple-400" />
+            <h2 className="text-xs font-bold text-gray-400 uppercase tracking-wider">
+              Mis Cuentas ({visibleAccounts.length})
             </h2>
           </div>
-          <div className="space-y-2">
-            {vaultBlob?.accounts.map((acc) => (
+          <button
+            onClick={handleAddAccount}
+            className="flex items-center space-x-1 text-xs text-purple-400 hover:text-purple-300 bg-purple-600/10 px-2 py-1 rounded-full transition-colors"
+          >
+            <Plus size={12} />
+            <span>Añadir</span>
+          </button>
+        </div>
+        <div className="bg-gray-900 border border-white/5 rounded-2xl overflow-hidden">
+          {visibleAccounts.map((acc, idx) => {
+            const isEditing = editingIndex === acc.index;
+            const isActive = activeAccount?.index === acc.index;
+            return (
               <div
                 key={acc.index}
-                className={`bg-gray-900 border rounded-2xl p-4 flex items-center justify-between transition-colors ${
-                  activeAccount?.index === acc.index
-                    ? 'border-purple-500/50'
-                    : 'border-white/5'
-                }`}
+                className={idx !== visibleAccounts.length - 1 ? 'border-b border-white/5' : ''}
               >
-                <div
-                  className="flex items-center space-x-3 flex-1"
-                  onClick={() => setActiveAccount(acc.index)}
-                >
-                  <AccountAvatar address={acc.address} size={36} />
-                  <div className="flex-1">
-                    {editingIndex === acc.index ? (
-                      <div className="flex items-center space-x-2">
-                        <input
-                          type="text"
-                          value={editName}
-                          onChange={(e) => setEditName(e.target.value)}
-                          className="bg-gray-950 border border-white/10 rounded px-2 py-1 text-sm w-full outline-none"
-                          autoFocus
-                        />
+                {isEditing ? (
+                  /* EDIT MODE */
+                  <div className="p-4 space-y-3">
+                    <input
+                      type="text"
+                      value={editName}
+                      onChange={(e) => setEditName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') saveEdit(acc.index);
+                        if (e.key === 'Escape') cancelEdit();
+                      }}
+                      className="w-full bg-gray-950 border border-white/10 rounded-lg px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-purple-500"
+                      autoFocus
+                      placeholder="Nombre de la cuenta"
+                    />
+                    <div className="flex items-center justify-between">
+                      <p className="text-[10px] text-gray-500 font-mono truncate flex-1">
+                        {acc.address}
+                      </p>
+                      <div className="flex space-x-1 ml-2 shrink-0">
                         <button
-                          onClick={() => handleSaveName(acc.index)}
-                          className="text-green-400"
+                          onClick={() => saveEdit(acc.index)}
+                          className="p-2 bg-green-600/20 text-green-400 rounded-lg hover:bg-green-600/30"
+                          title="Guardar"
                         >
-                          <Check size={16} />
+                          <Check size={14} />
+                        </button>
+                        <button
+                          onClick={() => handleDelete(acc.index, acc.name)}
+                          className="p-2 bg-red-600/20 text-red-400 rounded-lg hover:bg-red-600/30"
+                          title="Ocultar cuenta"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                        <button
+                          onClick={cancelEdit}
+                          className="p-2 bg-gray-800 text-gray-400 rounded-lg hover:bg-gray-700"
+                          title="Cancelar"
+                        >
+                          <X size={14} />
                         </button>
                       </div>
-                    ) : (
-                      <p className="font-bold text-sm">
-                        {acc.name || `Cuenta ${acc.index}`}
-                      </p>
-                    )}
-                    <p className="text-xs text-gray-400 font-mono">
-                      {acc.address.slice(0, 8)}...{acc.address.slice(-6)}
-                    </p>
+                    </div>
                   </div>
-                </div>
-
-                {activeAccount?.index === acc.index && (
-                  <span className="text-[10px] bg-purple-600/20 text-purple-400 px-2 py-1 rounded-full font-bold">
-                    Activa
-                  </span>
+                ) : (
+                  /* VIEW MODE */
+                  <div className="flex items-center justify-between p-3">
+                    <button
+                      onClick={() => setActiveAccount(acc.index)}
+                      disabled={isActive}
+                      className="flex-1 flex items-center space-x-3 text-left min-w-0"
+                    >
+                      <AccountAvatar address={acc.address} size={36} />
+                      <div className="flex-1 min-w-0">
+                        <p className="font-bold text-sm text-white truncate">
+                          {acc.name || `Cuenta ${acc.index}`}
+                        </p>
+                        <p className="text-xs text-gray-400 font-mono truncate">
+                          {acc.address.slice(0, 6)}...{acc.address.slice(-4)}
+                        </p>
+                      </div>
+                    </button>
+                    <div className="flex items-center space-x-1 shrink-0">
+                      {isActive && (
+                        <span className="text-[10px] bg-purple-600/20 text-purple-400 px-2 py-1 rounded-full font-bold mr-1">
+                          Activa
+                        </span>
+                      )}
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleCopyAddress(acc.address);
+                        }}
+                        className="p-2 text-gray-400 hover:text-white bg-gray-800 rounded-lg"
+                        title="Copiar dirección"
+                      >
+                        {copiedAddress === acc.address ? (
+                          <Check size={14} className="text-green-400" />
+                        ) : (
+                          <Copy size={14} />
+                        )}
+                      </button>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          startEdit(acc);
+                        }}
+                        className="p-2 text-gray-400 hover:text-white bg-gray-800 rounded-lg"
+                        title="Editar nombre"
+                      >
+                        <Edit2 size={14} />
+                      </button>
+                    </div>
+                  </div>
                 )}
-                <button
-                  onClick={() => {
-                    setEditingIndex(acc.index);
-                    setEditName(acc.name || `Cuenta ${acc.index}`);
-                  }}
-                  className="p-2 ml-2 text-gray-400 hover:text-white bg-gray-800 rounded-lg"
-                >
-                  <Edit2 size={14} />
-                </button>
               </div>
-            ))}
-          </div>
-        </section>
+            );
+          })}
+        </div>
+      </section>
 
-        {/* SECCIÓN 3: SEGURIDAD */}
-        <section className="mb-8">
-          <div className="flex items-center space-x-2 mb-4">
-            <Key size={18} className="text-red-400" />
-            <h2 className="text-sm font-bold text-gray-300 uppercase tracking-wider">
-              Seguridad
-            </h2>
-          </div>
-          <div className="bg-red-500/10 border border-red-500/20 rounded-2xl p-4">
-            <h3 className="font-bold text-red-400 mb-1">Frase Semilla</h3>
-            <p className="text-xs text-gray-400 mb-3">
-              La frase semilla es la llave maestra de tu billetera. Nunca la compartas con nadie.
-            </p>
+      {/* SEGURIDAD */}
+      <section>
+        <div className="flex items-center space-x-2 mb-3">
+          <Key size={16} className="text-red-400" />
+          <h2 className="text-xs font-bold text-gray-400 uppercase tracking-wider">
+            Seguridad
+          </h2>
+        </div>
+        <div className="bg-gray-900 border border-white/5 rounded-2xl divide-y divide-white/5">
+          {/* Frase semilla — row sobria */}
+          <div className="p-4">
+            <div className="flex items-center justify-between mb-2">
+              <div className="flex-1">
+                <p className="text-sm font-medium text-white flex items-center gap-1.5">
+                  <Key size={14} className="text-red-400" />
+                  Frase Semilla de Respaldo
+                </p>
+                <p className="text-xs text-gray-400 mt-0.5">
+                  Llave maestra de tu billetera
+                </p>
+              </div>
+            </div>
             <button
               onClick={() => setShowSeedModal(true)}
               disabled={isSeedLockedOut}
-              className="w-full bg-red-600/20 hover:bg-red-600/30 text-red-300 font-bold py-3 rounded-xl transition-colors flex items-center justify-center space-x-2 disabled:opacity-40 disabled:cursor-not-allowed"
+              className="w-full bg-red-600/15 hover:bg-red-600/25 text-red-400 border border-red-500/30 font-bold py-2 rounded-lg transition-colors flex items-center justify-center space-x-2 text-xs disabled:opacity-40 disabled:cursor-not-allowed"
             >
-              <Eye size={18} />
+              <Eye size={14} />
               <span>
-                {isSeedLockedOut
-                  ? `Bloqueado (${seedTimeLeft}s)`
-                  : 'Revelar Frase Semilla'}
+                {isSeedLockedOut ? `Bloqueado (${seedTimeLeft}s)` : 'Revelar Frase'}
               </span>
             </button>
           </div>
-        </section>
 
-        {/* SECCIÓN 4: AUTO-BLOQUEO */}
-        <section className="mb-8">
-          <div className="flex items-center space-x-2 mb-4">
-            <Clock size={18} className="text-purple-400" />
-            <h2 className="text-sm font-bold text-gray-300 uppercase tracking-wider">
-              Auto-bloqueo
-            </h2>
-          </div>
-          <div className="bg-gray-900 border border-white/5 rounded-2xl p-4">
-            <p className="text-xs text-gray-400 mb-3">
-              Tiempo de inactividad antes de bloquear la billetera automáticamente.
-            </p>
-            <div className="space-y-2">
-              {AUTO_LOCK_OPTIONS.map((opt) => (
-                <button
-                  key={String(opt.value)}
-                  onClick={() => handleAutoLockChange(opt.value)}
-                  className={`w-full flex items-center justify-between p-3 rounded-xl transition-colors ${
-                    autoLockMinutes === opt.value
-                      ? 'bg-purple-600/20 border border-purple-500/30 text-white'
-                      : 'bg-gray-950 text-gray-400 hover:bg-gray-800'
-                  }`}
-                >
-                  <span className="text-sm">{opt.label}</span>
-                  {autoLockMinutes === opt.value && (
-                    <Check size={16} className="text-purple-400" />
-                  )}
-                </button>
-              ))}
+          {/* Auto-bloqueo — native select */}
+          <div className="p-4 flex items-center justify-between">
+            <div className="flex-1">
+              <p className="text-sm font-medium text-white flex items-center gap-1.5">
+                <Clock size={14} className="text-purple-400" />
+                Auto-bloqueo
+              </p>
+              <p className="text-xs text-gray-400 mt-0.5">
+                Tiempo de inactividad antes de bloquear
+              </p>
             </div>
-            {autoLockMinutes === null && (
-              <div className="mt-3 flex items-start space-x-2 bg-yellow-500/10 border border-yellow-500/20 p-2 rounded-lg">
-                <AlertTriangle size={14} className="text-yellow-400 shrink-0 mt-0.5" />
-                <p className="text-[11px] text-yellow-200">
-                  Auto-bloqueo desactivado. La billetera solo se bloqueará manualmente.
-                </p>
-              </div>
-            )}
+            <select
+              value={autoLockMinutes === null ? 'never' : String(autoLockMinutes)}
+              onChange={(e) => {
+                const val = e.target.value;
+                handleAutoLockChange(val === 'never' ? null : Number(val));
+              }}
+              className="bg-gray-950 border border-white/10 rounded-lg px-3 py-2 text-sm text-white outline-none focus:ring-1 focus:ring-purple-500 cursor-pointer shrink-0 ml-2"
+            >
+              {AUTO_LOCK_OPTIONS.map((opt) => (
+                <option
+                  key={String(opt.value)}
+                  value={opt.value === null ? 'never' : String(opt.value)}
+                >
+                  {opt.label}
+                </option>
+              ))}
+            </select>
           </div>
-        </section>
 
-        {/* SECCIÓN 5: CONFIRMACIÓN AL FIRMAR (NEW Tier 2) */}
-        <section className="mb-8">
-          <div className="flex items-center space-x-2 mb-4">
-            <ShieldCheck size={18} className="text-yellow-400" />
-            <h2 className="text-sm font-bold text-gray-300 uppercase tracking-wider">
-              Confirmación al Firmar
-            </h2>
-          </div>
-          <div className="bg-gray-900 border border-white/5 rounded-2xl p-4">
+          {/* Modo seguro */}
+          <div className="p-4">
             <button
               onClick={() => setRequirePasswordOnSign(!requirePasswordOnSign)}
-              className={`w-full flex items-center justify-between p-3 rounded-xl transition-colors ${
-                requirePasswordOnSign
-                  ? 'bg-yellow-600/20 border border-yellow-500/30 text-white'
-                  : 'bg-gray-950 text-gray-400 hover:bg-gray-800'
-              }`}
+              className="w-full flex items-center justify-between text-left"
             >
-              <div className="text-left flex-1">
-                <p className="text-sm font-medium">Modo seguro</p>
-                <p className="text-xs text-gray-500 mt-0.5">
-                  Requiere contraseña en cada firma o envío
+              <div className="flex-1">
+                <p className="text-sm font-medium text-white flex items-center gap-1.5">
+                  <ShieldCheck size={14} className="text-yellow-400" />
+                  Modo seguro
+                </p>
+                <p className="text-xs text-gray-400 mt-0.5">
+                  Confirmación al firmar
                 </p>
               </div>
-              <div
-                className={`w-12 h-6 rounded-full transition-colors flex items-center px-1 shrink-0 ${
-                  requirePasswordOnSign ? 'bg-yellow-500' : 'bg-gray-700'
-                }`}
-              >
-                <div
-                  className={`w-4 h-4 rounded-full bg-white transition-transform ${
-                    requirePasswordOnSign ? 'translate-x-6' : ''
+              <div className="flex items-center space-x-2 shrink-0">
+                <span
+                  className={`text-xs font-bold ${
+                    requirePasswordOnSign ? 'text-yellow-400' : 'text-gray-500'
                   }`}
-                />
+                >
+                  {requirePasswordOnSign ? 'Activado' : 'Desactivado'}
+                </span>
+                <div
+                  className={`w-12 h-6 rounded-full transition-colors flex items-center px-1 ${
+                    requirePasswordOnSign ? 'bg-yellow-500' : 'bg-gray-700'
+                  }`}
+                >
+                  <div
+                    className={`w-4 h-4 rounded-full bg-white transition-transform ${
+                      requirePasswordOnSign ? 'translate-x-6' : ''
+                    }`}
+                  />
+                </div>
               </div>
             </button>
-            {requirePasswordOnSign && (
-              <div className="mt-3 flex items-start space-x-2 bg-yellow-500/10 border border-yellow-500/20 p-2 rounded-lg">
-                <AlertTriangle size={14} className="text-yellow-400 shrink-0 mt-0.5" />
-                <p className="text-[11px] text-yellow-200">
-                  Cada firma o envío requerirá tu contraseña maestra.
-                </p>
-              </div>
-            )}
+            <p className="text-xs text-gray-500 mt-2 leading-relaxed">
+              {requirePasswordOnSign
+                ? 'Requiere contraseña en cada firma o envío.'
+                : 'Las firmas usan el auto-bloqueo como referencia.'}
+            </p>
           </div>
-        </section>
-
-        {/* SECCIÓN 6: DAPPS CONECTADAS (NEW Tier 2) */}
-        <section className="mb-8">
-          <div className="flex items-center space-x-2 mb-4">
-            <Link2 size={18} className="text-blue-400" />
-            <h2 className="text-sm font-bold text-gray-300 uppercase tracking-wider">
+        </div>
+      </section>
+      
+        {/* DAPPS CONECTADAS */}
+        <section>
+          <div className="flex items-center space-x-2 mb-3">
+            <Link2 size={16} className="text-blue-400" />
+            <h2 className="text-xs font-bold text-gray-400 uppercase tracking-wider">
               DApps Conectadas
             </h2>
           </div>
           <div className="bg-gray-900 border border-white/5 rounded-2xl p-4">
             {connectedDapps.length === 0 ? (
-              <p className="text-xs text-gray-500 text-center py-4">
-                No hay DApps conectadas.
-              </p>
+              <>
+                <p className="text-sm font-medium text-white">Sin DApps activas</p>
+                <p className="text-xs text-gray-400 mt-1">
+                  No hay DApps conectadas. Los permisos expiran automáticamente a los 30 min.
+                </p>
+              </>
             ) : (
               <>
                 <div className="space-y-2">
@@ -515,37 +617,47 @@ export default function Settings() {
                 >
                   Desconectar todas
                 </button>
+                <p className="text-[10px] text-gray-500 mt-3 leading-tight">
+                  Los permisos expiran automáticamente a los 30 minutos.
+                </p>
               </>
             )}
-            <p className="text-[10px] text-gray-500 mt-3 leading-tight">
-              Los permisos expiran automáticamente a los 30 minutos de conectados.
-            </p>
           </div>
         </section>
 
-        {/* SECCIÓN 7: RESPALDO */}
-        <section className="mb-8">
-          <div className="flex items-center space-x-2 mb-4">
-            <Download size={18} className="text-blue-400" />
-            <h2 className="text-sm font-bold text-gray-300 uppercase tracking-wider">
+        {/* RESPALDO */}
+        <section>
+          <div className="flex items-center space-x-2 mb-3">
+            <Download size={16} className="text-blue-400" />
+            <h2 className="text-xs font-bold text-gray-400 uppercase tracking-wider">
               Respaldo de Billetera
             </h2>
           </div>
           <div className="bg-gray-900 border border-white/5 rounded-2xl p-4">
-            <p className="text-xs text-gray-400 mb-3">
-              Descarga un archivo cifrado con tu frase semilla, contactos y tokens. Podrás usarlo para restaurar tu billetera en otro dispositivo.
+            <p className="text-sm font-medium text-white">Respaldo Cifrado</p>
+            <p className="text-xs text-gray-400 mt-1 mb-3">
+              Incluye acceso a la billetera, contactos y tokens. Descarga un archivo cifrado.
             </p>
             <button
               onClick={handleExportBackup}
-              className="w-full bg-blue-600/20 hover:bg-blue-600/30 text-blue-400 font-bold py-3 rounded-xl transition-colors flex items-center justify-center space-x-2"
+              className="w-full bg-blue-600/20 hover:bg-blue-600/30 text-blue-400 font-bold py-2.5 rounded-lg transition-colors flex items-center justify-center space-x-2 text-sm"
             >
-              <Download size={18} />
+              <Download size={16} />
               <span>Exportar Respaldo Cifrado</span>
             </button>
           </div>
         </section>
       </main>
 
+      {/* Fiat Selector Modal */}
+      <FiatSelectorModal
+        isOpen={showFiatModal}
+        onClose={() => setShowFiatModal(false)}
+        currentFiat={fiatCurrency}
+        onSelect={(code) => setFiatCurrency(code)}
+      />
+
+      {/* Seed Phrase Modal */}
       {showSeedModal && (
         <div className="fixed inset-0 bg-black/90 flex items-center justify-center p-4 z-50">
           <div className="bg-gray-900 border border-white/10 rounded-2xl w-full max-w-sm p-6 shadow-2xl">
@@ -625,4 +737,4 @@ export default function Settings() {
       )}
     </div>
   );
-} 
+}
