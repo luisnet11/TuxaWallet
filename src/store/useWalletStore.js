@@ -30,13 +30,10 @@ export const useWalletStore = create(
       hiddenTokens: [],
       pendingTransactions: [],
 
-      // Ephemeral. Cada item: { hash, status, symbol, amount, confirmedAt, bannerDismissed, accountAddress }
       recentlyConfirmedTxs: [],
 
-      // { [addressLowercase]: timestampMs }
       lastActivitiesViewAtByAccount: {},
 
-      // Flag ephemeral para badge cyan (recomputado por useIncomingCheck)
       hasUnseenIncoming: false,
 
       autoLockMinutes: 5,
@@ -251,7 +248,6 @@ export const useWalletStore = create(
             name: acc.name || `Cuenta ${i}`,
           }));
           const updatedBlob = { ...vaultBlob, accounts: accountsWithNames };
-          // ← NUEVO: elegir primera cuenta VISIBLE como active
           const firstVisible = updatedBlob.accounts.find((a) => !a.hidden) || updatedBlob.accounts[0];
           set({
             vaultBlob: updatedBlob,
@@ -289,7 +285,6 @@ export const useWalletStore = create(
           error: null,
         }),
 
-      // ← CAMBIO: acepta customName opcional
       addNewAccount: (customName = null) => {
         const { vaultBlob, mnemonicSession, isLoading, isUnlocked } = get();
         if (isLoading) return;
@@ -299,14 +294,12 @@ export const useWalletStore = create(
         }
         set({ isLoading: true, error: null });
         try {
-          // Siguiente index = length (indices siempre únicos, incluso con hidden)
           const nextIndex = vaultBlob.accounts.length;
           const updatedBlob = addAccountToWallet(vaultBlob, mnemonicSession, nextIndex);
           const newAccounts = updatedBlob.accounts.map((acc, i) => ({
             ...acc,
             name: acc.name || `Cuenta ${i}`,
           }));
-          // Aplicar nombre custom si se dio
           if (customName && customName.trim()) {
             const idx = newAccounts.findIndex((a) => a.index === nextIndex);
             if (idx >= 0) {
@@ -331,7 +324,6 @@ export const useWalletStore = create(
       setActiveAccount: (accountIndex) => {
         const { vaultBlob } = get();
         const account = vaultBlob.accounts.find((a) => a.index === accountIndex);
-        // Defensivo: no permitir activar cuentas hidden
         if (account && !account.hidden) {
           set({ activeAccount: account, error: null });
         }
@@ -352,7 +344,6 @@ export const useWalletStore = create(
         });
       },
 
-      // ← NUEVO: delete account (hide approach)
       deleteAccount: (accountIndex) => {
         const { vaultBlob, activeAccount } = get();
         if (!vaultBlob) return;
@@ -366,12 +357,10 @@ export const useWalletStore = create(
         const targetAccount = vaultBlob.accounts.find((a) => a.index === accountIndex);
         if (!targetAccount || targetAccount.hidden) return;
 
-        // Marcar como hidden (no delete real — preserva derivación HD)
         const updatedAccounts = vaultBlob.accounts.map((acc) =>
           acc.index === accountIndex ? { ...acc, hidden: true } : acc
         );
 
-        // Si era la cuenta activa, cambiar a la siguiente visible
         let newActiveAccount = activeAccount;
         if (activeAccount?.index === accountIndex) {
           const remainingVisible = updatedAccounts.filter(
@@ -387,7 +376,6 @@ export const useWalletStore = create(
         });
       },
 
-      // ← NUEVO: restore account (opcional, para futuro "mostrar ocultas")
       restoreAccount: (accountIndex) => {
         const { vaultBlob } = get();
         if (!vaultBlob) return;
@@ -397,6 +385,106 @@ export const useWalletStore = create(
         set({
           vaultBlob: { ...vaultBlob, accounts: updatedAccounts },
           error: null,
+        });
+      },
+
+      /**
+       * ← NUEVO (fix M4): Restaura la metadata de cuentas desde un backup.
+       *
+       * USO: llamado por ImportBackup.jsx JUSTO DESPUÉS de importExistingWallet.
+       *
+       * LÓGICA:
+       *   - importExistingWallet crea vaultBlob con SOLO cuenta 0 (derivación
+       *     estándar del HD path m/44'/60'/0'/0/0).
+       *   - Este método itera `backupAccounts` (del payload del backup) y:
+       *       · Para index 0: aplica name/hidden del backup (ya existe).
+       *       · Para index > 0: deriva desde mnemonic + push con name/hidden.
+       *
+       * SEGURIDAD:
+       *   - NO confiamos en `address` del backup para index > 0. Derivamos desde
+       *     el mnemonic activo. Si hubiera manipulación del backup para inyectar
+       *     una dirección ajena, la derivación produce el address real (no el
+       *     inyectado) → no hay superficie de ataque.
+       *   - Solo tomamos `name` y `hidden` del backup (metadata no sensible).
+       *   - Si derivación falla (ej. mnemonic corrupto), skip silencioso.
+       *   - Reordena por index ascendente.
+       *   - Si cuenta 0 estaba oculta en el backup, elige la primera visible
+       *     como activeAccount.
+       *
+       * BACKWARD-COMPAT:
+       *   - Si `backupAccounts` es [] (backup v1 antiguo sin accounts field) →
+       *     no-op. Comportamiento actual (solo cuenta 0) se mantiene.
+       */
+      restoreAccountsMetadata: (backupAccounts) => {
+        const { vaultBlob, mnemonicSession } = get();
+        if (!vaultBlob || !mnemonicSession) return;
+        if (!Array.isArray(backupAccounts) || backupAccounts.length === 0) return;
+
+        const existing = Array.isArray(vaultBlob.accounts) ? vaultBlob.accounts : [];
+        const existingByIndex = new Map(existing.map((a) => [a.index, a]));
+        const newAccounts = [...existing];
+        let changed = false;
+
+        for (const backupAcc of backupAccounts) {
+          const idx = Number(backupAcc?.index);
+          if (!Number.isFinite(idx) || idx < 0) continue;
+
+          const cleanName =
+            typeof backupAcc?.name === 'string' && backupAcc.name.trim()
+              ? backupAcc.name.trim()
+              : null;
+          const hidden = !!backupAcc?.hidden;
+
+          // Case A: index ya existe (típicamente index 0 recién creado por
+          // importExistingWallet). Aplicar solo metadata (name, hidden).
+          if (existingByIndex.has(idx)) {
+            const target = newAccounts.find((a) => a.index === idx);
+            if (target) {
+              let mutated = false;
+              if (cleanName && target.name !== cleanName) {
+                target.name = cleanName;
+                mutated = true;
+              }
+              if (hidden !== !!target.hidden) {
+                target.hidden = hidden;
+                mutated = true;
+              }
+              if (mutated) changed = true;
+            }
+            continue;
+          }
+
+          // Case B: index > 0 no existe. Derivar desde mnemonic (NO confiar
+          // en address del backup).
+          try {
+            const derived = deriveAccount(mnemonicSession, idx);
+            newAccounts.push({
+              index: derived.index,
+              address: derived.address,
+              name: cleanName || `Cuenta ${idx}`,
+              ...(hidden ? { hidden: true } : {}),
+            });
+            changed = true;
+          } catch (e) {
+            console.warn(
+              '[TuxaWallet] Failed to restore account at index',
+              idx,
+              e?.message
+            );
+          }
+        }
+
+        if (!changed) return;
+
+        // Sort ascending por index
+        newAccounts.sort((a, b) => a.index - b.index);
+
+        // Determine activeAccount: first visible (por si cuenta 0 oculta)
+        const firstVisible = newAccounts.find((a) => !a.hidden) || newAccounts[0];
+
+        set({
+          vaultBlob: { ...vaultBlob, accounts: newAccounts },
+          activeAccount: firstVisible,
         });
       },
       
