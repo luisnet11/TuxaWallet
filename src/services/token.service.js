@@ -1,17 +1,18 @@
 /**
  * ============================================================================
- *  TUXAWALLET — Token Service (v3 — disk cache de precios para offline)
+ *  TUXAWALLET — Token Service (v4 — stats/chart respetan fiat)
  * ============================================================================
  *  Archivo:   src/services/token.service.js
  *
- *  CAMBIOS v3:
- *    - NUEVO: disk cache de precios en localStorage (por fiat). Antes al
- *      reload offline se perdía el precio y el "Saldo Total" quedaba en
- *      $0.00. Ahora: si fetch falla, usa último precio conocido (hasta 7
- *      días de antigüedad).
+ *  CAMBIOS v4 (Fase 1 fiat fix):
+ *    - `fetchTokenStats` y `fetchTokenChart` ahora aceptan fiatCurrency
+ *      (default 'usd') y lo usan en la URL de CoinGecko.
+ *    - Antes: hardcodeado `vs_currency=usd` → el TokenDetail siempre mostraba
+ *      precios en USD aunque el user cambiara a EUR.
+ *    - Cache keys ahora incluyen fiat (`${coingeckoId}_${fiat}`).
  *
- *  CAMBIOS v2 (fix race condition hydrate):
- *    - ensureRegistry() antes de leer TOKEN_MAP.
+ *  CAMBIOS v3: disk cache de precios (offline).
+ *  CAMBIOS v2: ensureRegistry() antes de leer TOKEN_MAP.
  * ============================================================================
  */
 
@@ -23,9 +24,8 @@ const CACHE_TTL_MS = 60 * 1000;
 const RETRY_DELAY_MS = 2000;
 const MAX_RETRIES = 2;
 
-// ← NUEVO: disk cache para offline
 const PRICE_DISK_PREFIX = 'tuxa_price_cache_';
-const PRICE_DISK_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 días
+const PRICE_DISK_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 function getPriceDiskKey(fiat) {
   return `${PRICE_DISK_PREFIX}${fiat}_v1`;
@@ -52,7 +52,7 @@ function savePricesToDisk(fiat, data) {
       JSON.stringify({ data, timestamp: Date.now() })
     );
   } catch {
-    // Storage lleno o deshabilitado — fallo silencioso
+    // Storage lleno o deshabilitado
   }
 }
 
@@ -63,7 +63,7 @@ async function ensureRegistry() {
   try {
     await hydrateRegistry();
   } catch {
-    // Si hydrate falla, seguimos con bootstrap (degradado)
+    // Si hydrate falla, seguimos con bootstrap
   }
 }
 
@@ -97,7 +97,6 @@ export async function fetchTokenPrices(tokenIdentifiers, fiatCurrency = 'usd') {
     .filter((id) => id);
   const uniqueIds = [...new Set(ids)];
 
-  // Sin IDs → intentar disk cache directo
   if (uniqueIds.length === 0) {
     const disk = loadPricesFromDisk(targetFiat);
     return disk || {};
@@ -132,25 +131,24 @@ export async function fetchTokenPrices(tokenIdentifiers, fiatCurrency = 'usd') {
     });
 
     cache.prices[cacheKey] = { data: formatted, timestamp: now };
-    // ← NUEVO: guardar a disk para futuro offline
     savePricesToDisk(targetFiat, formatted);
     return formatted;
   } catch (error) {
-    // 1. Cache en memoria
     if (cache.prices[cacheKey]?.data) {
       return cache.prices[cacheKey].data;
     }
-    // 2. ← NUEVO: disk cache (offline fallback)
     const disk = loadPricesFromDisk(targetFiat);
     if (disk) {
       return disk;
     }
-    // 3. Sin datos
     return {};
   }
 }
 
-export async function fetchTokenStats(tokenSymbol) {
+/**
+ * ← CAMBIO v4: acepta fiatCurrency (antes hardcoded usd)
+ */
+export async function fetchTokenStats(tokenSymbol, fiatCurrency = 'usd') {
   await ensureRegistry();
 
   const tokenInfo = Object.values(TOKEN_MAP).find(
@@ -158,7 +156,8 @@ export async function fetchTokenStats(tokenSymbol) {
   );
   if (!tokenInfo?.coingeckoId) return null;
 
-  const cacheKey = tokenInfo.coingeckoId;
+  const targetFiat = (fiatCurrency || 'usd').toLowerCase();
+  const cacheKey = `${tokenInfo.coingeckoId}_${targetFiat}`;
   const now = Date.now();
 
   if (
@@ -170,7 +169,7 @@ export async function fetchTokenStats(tokenSymbol) {
 
   try {
     const res = await fetchWithRetry(
-      `${COINGECKO_API}/coins/markets?vs_currency=usd&ids=${tokenInfo.coingeckoId}&order=market_cap_desc&sparkline=false&price_change_percentage=24h`
+      `${COINGECKO_API}/coins/markets?vs_currency=${targetFiat}&ids=${tokenInfo.coingeckoId}&order=market_cap_desc&sparkline=false&price_change_percentage=24h`
     );
     const data = await res.json();
     const stats = data[0];
@@ -193,7 +192,10 @@ export async function fetchTokenStats(tokenSymbol) {
   }
 }
 
-export async function fetchTokenChart(tokenSymbol) {
+/**
+ * ← CAMBIO v4: acepta fiatCurrency
+ */
+export async function fetchTokenChart(tokenSymbol, fiatCurrency = 'usd') {
   await ensureRegistry();
 
   const tokenInfo = Object.values(TOKEN_MAP).find(
@@ -201,7 +203,8 @@ export async function fetchTokenChart(tokenSymbol) {
   );
   if (!tokenInfo?.coingeckoId) return null;
 
-  const cacheKey = `${tokenInfo.coingeckoId}_1D`;
+  const targetFiat = (fiatCurrency || 'usd').toLowerCase();
+  const cacheKey = `${tokenInfo.coingeckoId}_${targetFiat}_1D`;
   const now = Date.now();
 
   if (
@@ -213,7 +216,7 @@ export async function fetchTokenChart(tokenSymbol) {
 
   try {
     const res = await fetchWithRetry(
-      `${COINGECKO_API}/coins/${tokenInfo.coingeckoId}/market_chart?vs_currency=usd&days=1`
+      `${COINGECKO_API}/coins/${tokenInfo.coingeckoId}/market_chart?vs_currency=${targetFiat}&days=1`
     );
     const data = await res.json();
 
