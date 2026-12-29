@@ -9,32 +9,12 @@ import PasswordInput from './PasswordInput.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — ExportBackupModal (NUEVO — FIX C5)
+ *  TUXAWALLET — ExportBackupModal (v2 — FIX M4: incluye accounts metadata)
  * ============================================================================
- *  Propósito: Modal para exportar respaldo cifrado CON verificación de
- *             contraseña maestra. Reemplaza el `prompt()` inseguro anterior.
- *
- *  BUG CERRADO (C5):
- *    Antes: Settings.jsx → prompt() sin verificar password maestra. Quien
- *    tuviera acceso temporal al dispositivo desbloqueado podía exportar la
- *    semilla completa. Además, typo en prompt() = respaldo inservible.
- *
- *  FLUJO:
- *    1. User ingresa contraseña maestra (verificación con rate limiting)
- *    2. User elige contraseña del respaldo (validatePasswordStrength + confirm)
- *    3. Submit → verifica master → genera archivo → descarga
- *
- *  RATE LIMITING:
- *    - 3 intentos → 60s lockout (mismo patrón que UnlockWallet/Settings/ConfirmTx)
- *    - Persistencia en localStorage (keys propias: tuxa_export_*)
- *    - Master password incorrecta cuenta como intento fallido
- *    - Backup password débil NO cuenta como intento (validación local primero)
- *
- *  SEGURIDAD:
- *    - Password en inputs con toggle Ver/Ocultar
- *    - Mnemonic solo en variable local (no persiste en state)
- *    - Cleanup completo al cerrar (passwords, error)
- *    - Reset de rate limit en éxito
+ *  CAMBIOS v2:
+ *    - FIX M4: `dataToBackup` ahora incluye `accounts: walletState.vaultBlob.
+ *      accounts`. Sin esto, las cuentas adicionales (Cuenta 1, Cuenta 2, ...)
+ *      se perdían al restaurar (solo se restauraba Cuenta 0).
  * ============================================================================
  */
 
@@ -55,7 +35,6 @@ export default function ExportBackupModal({ isOpen, onClose }) {
   const [lockoutUntil, setLockoutUntil] = useState(0);
   const [timeLeft, setTimeLeft] = useState(0);
 
-  // Hydrate lockout from localStorage
   useEffect(() => {
     const storedLockout = localStorage.getItem(LOCKOUT_KEY);
     const storedAttempts = localStorage.getItem(ATTEMPTS_KEY);
@@ -67,7 +46,6 @@ export default function ExportBackupModal({ isOpen, onClose }) {
     }
   }, []);
 
-  // Cleanup al cerrar
   useEffect(() => {
     if (!isOpen) {
       setMasterPassword('');
@@ -78,7 +56,6 @@ export default function ExportBackupModal({ isOpen, onClose }) {
     }
   }, [isOpen]);
 
-  // Countdown del lockout
   useEffect(() => {
     if (lockoutUntil <= Date.now()) return;
     const interval = setInterval(() => {
@@ -124,7 +101,6 @@ export default function ExportBackupModal({ isOpen, onClose }) {
       return;
     }
 
-    // 1. Verify master password (rate limited)
     let mnemonic;
     try {
       const result = await unlockWallet(vaultBlob, masterPassword);
@@ -149,12 +125,13 @@ export default function ExportBackupModal({ isOpen, onClose }) {
       return;
     }
 
-    // 2. Generate + download
     try {
       const walletState = useWalletStore.getState();
       const { contacts } = useAddressBookStore.getState();
 
       const dataToBackup = {
+        // ← FIX M4: incluir accounts metadata del vaultBlob
+        accounts: walletState.vaultBlob?.accounts || [],
         trackedTokens: walletState.trackedTokens,
         favoriteTokens: walletState.favoriteTokens,
         hiddenTokens: walletState.hiddenTokens,
@@ -176,7 +153,6 @@ export default function ExportBackupModal({ isOpen, onClose }) {
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
 
-      // Success: reset rate limit
       setFailedAttempts(0);
       setLockoutUntil(0);
       localStorage.removeItem(ATTEMPTS_KEY);
@@ -219,12 +195,11 @@ export default function ExportBackupModal({ isOpen, onClose }) {
         <div className="bg-blue-500/10 border border-blue-500/20 p-3 rounded-lg mb-4 flex items-start space-x-2">
           <ShieldCheck size={16} className="text-blue-400 shrink-0 mt-0.5" />
           <p className="text-xs text-blue-200">
-            El respaldo incluirá tu semilla, contactos y tokens. Se descargará un archivo cifrado con la contraseña que elijas a continuación.
+            El respaldo incluirá tu semilla, contactos, tokens <strong>y todas tus cuentas</strong>. Se descargará un archivo cifrado con la contraseña que elijas a continuación.
           </p>
         </div>
 
         <form onSubmit={handleExport} className="space-y-4">
-          {/* Section 1: master password verification */}
           <div>
             <div className="bg-yellow-500/10 border border-yellow-500/20 p-3 rounded-lg mb-3 flex items-start space-x-2">
               <AlertTriangle size={16} className="text-yellow-500 shrink-0 mt-0.5" />
@@ -256,7 +231,6 @@ export default function ExportBackupModal({ isOpen, onClose }) {
             </div>
           </div>
 
-          {/* Section 2: new backup password */}
           <div className="border-t border-white/5 pt-4">
             <p className="text-xs text-gray-400 mb-3 flex items-center gap-1">
               <Lock size={12} />
