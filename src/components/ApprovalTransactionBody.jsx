@@ -12,12 +12,17 @@ import {
 import AccountAvatar from './AccountAvatar.jsx';
 
 /**
- * Body del modal de aprobación para `kind: 'send'`.
- * - Warning crítico para unlimited approval / opaque calldata
- * - Resumen de tx (token, monto, spender/operator/recipient)
- * - Gas check
- * - Warnings agregados
- * - Detalles técnicos colapsable (selector + args)
+ * ============================================================================
+ *  TUXAWALLET — ApprovalTransactionBody (v2 — FIX C1)
+ * ============================================================================
+ *  CAMBIOS v2:
+ *    - FIX C1 CRÍTICO: Ahora SIEMPRE muestra el valor en ETH cuando > 0,
+ *      independientemente del método. Antes solo se mostraba si
+ *      `method === 'native_transfer' || 'empty_call'`. Ocultaba ETH adjunto
+ *      en tx con calldata (deposit, approve con value, unknown, etc.).
+ *    - Los detalles del token (Token, Límite/Monto) solo se muestran si
+ *      NO es native (evita duplicación).
+ * ============================================================================
  */
 
 function fmtAmountFromBigInt(amount, decimals) {
@@ -44,6 +49,7 @@ export default function ApprovalTransactionBody({ pending }) {
   const {
     account,
     to,
+    value,
     valueEth,
     decoded,
     tokenInfo,
@@ -60,13 +66,29 @@ export default function ApprovalTransactionBody({ pending }) {
     setTimeout(() => setCopied((k) => (k === key ? null : k)), 1500);
   };
 
+  // ← FIX C1: hasValue check (safe BigInt comparison)
+  let hasValue = false;
+  try {
+    hasValue = value && value !== '0' && BigInt(value) > 0n;
+  } catch {
+    hasValue = false;
+  }
+
   // Extraer amount/symbol/decimals según método
   let displayAmount = null;
   const isUnlimited = decoded?.isUnlimited || false;
 
-  if (decoded?.method === 'approve' || decoded?.method === 'transfer' || decoded?.method === 'increaseAllowance' || decoded?.method === 'decreaseAllowance') {
+  if (
+    decoded?.method === 'approve' ||
+    decoded?.method === 'transfer' ||
+    decoded?.method === 'increaseAllowance' ||
+    decoded?.method === 'decreaseAllowance'
+  ) {
     displayAmount = decoded.args?.[1];
-  } else if (decoded?.method === 'transferFrom' || decoded?.method === 'permit') {
+  } else if (
+    decoded?.method === 'transferFrom' ||
+    decoded?.method === 'permit'
+  ) {
     displayAmount = decoded.args?.[2];
   } else if (decoded?.method === 'withdraw') {
     displayAmount = decoded.args?.[0];
@@ -79,7 +101,8 @@ export default function ApprovalTransactionBody({ pending }) {
         : fmtAmountFromBigInt(displayAmount, tokenInfo?.decimals ?? 18)
       : null;
 
-  const isNative = decoded?.method === 'native_transfer' || decoded?.method === 'empty_call';
+  const isNative =
+    decoded?.method === 'native_transfer' || decoded?.method === 'empty_call';
 
   const spender =
     decoded?.method === 'approve' ||
@@ -88,11 +111,16 @@ export default function ApprovalTransactionBody({ pending }) {
       ? decoded.args?.[0]
       : null;
 
-  const operator = decoded?.method === 'setApprovalForAll' ? decoded.args?.[0] : null;
-  const nftApproved = decoded?.method === 'setApprovalForAll' ? decoded.args?.[1] : null;
-  const transferTo = decoded?.method === 'transfer' ? decoded.args?.[0] : null;
-  const transferFromFrom = decoded?.method === 'transferFrom' ? decoded.args?.[0] : null;
-  const transferFromTo = decoded?.method === 'transferFrom' ? decoded.args?.[1] : null;
+  const operator =
+    decoded?.method === 'setApprovalForAll' ? decoded.args?.[0] : null;
+  const nftApproved =
+    decoded?.method === 'setApprovalForAll' ? decoded.args?.[1] : null;
+  const transferTo =
+    decoded?.method === 'transfer' ? decoded.args?.[0] : null;
+  const transferFromFrom =
+    decoded?.method === 'transferFrom' ? decoded.args?.[0] : null;
+  const transferFromTo =
+    decoded?.method === 'transferFrom' ? decoded.args?.[1] : null;
 
   const addrRow = (label, addr, copyKey) => (
     <div className="flex justify-between items-start">
@@ -137,7 +165,10 @@ export default function ApprovalTransactionBody({ pending }) {
                 ¡Aprobación ILIMITADA detectada!
               </p>
               <p className="text-[11px] text-red-200 leading-relaxed">
-                Esta dApp podrá gastar todo tu saldo de {tokenInfo?.symbol || 'este token'} sin pedir nueva autorización. Se recomienda cancelar y volver a la DApp para especificar un monto exacto.
+                Esta dApp podrá gastar todo tu saldo de{' '}
+                {tokenInfo?.symbol || 'este token'} sin pedir nueva autorización.
+                Se recomienda cancelar y volver a la DApp para especificar un
+                monto exacto.
               </p>
             </div>
           </div>
@@ -154,7 +185,8 @@ export default function ApprovalTransactionBody({ pending }) {
                 Calldata opaco (Alto riesgo)
               </p>
               <p className="text-[11px] text-red-200 leading-relaxed">
-                No se pudo decodificar esta transacción. Solo continúa si confías plenamente en la DApp.
+                No se pudo decodificar esta transacción. Solo continúa si confías
+                plenamente en la DApp.
               </p>
             </div>
           </div>
@@ -170,12 +202,18 @@ export default function ApprovalTransactionBody({ pending }) {
           </span>
         </div>
 
-        {isNative ? (
+        {/* ← FIX C1: SIEMPRE mostrar valor en ETH cuando > 0 */}
+        {hasValue && (
           <div className="flex justify-between items-start">
-            <span className="text-gray-500">Monto</span>
-            <span className="text-right font-mono text-white">{valueEth} ETH</span>
+            <span className="text-gray-500">{isNative ? 'Monto' : 'Envías'}</span>
+            <span className="text-right font-mono text-white">
+              {valueEth || '?'} ETH
+            </span>
           </div>
-        ) : (
+        )}
+
+        {/* ← Detalles de token: solo cuando NO es native */}
+        {!isNative && (
           <>
             <div className="flex justify-between items-start">
               <span className="text-gray-500">Token</span>
@@ -191,7 +229,8 @@ export default function ApprovalTransactionBody({ pending }) {
             {formattedAmount && (
               <div className="flex justify-between items-start">
                 <span className="text-gray-500">
-                  {decoded?.method === 'approve' || decoded?.method === 'increaseAllowance'
+                  {decoded?.method === 'approve' ||
+                  decoded?.method === 'increaseAllowance'
                     ? 'Límite de gasto'
                     : 'Monto'}
                 </span>
@@ -212,7 +251,13 @@ export default function ApprovalTransactionBody({ pending }) {
         {nftApproved !== null && (
           <div className="flex justify-between items-center">
             <span className="text-gray-500">Aprobado</span>
-            <span className={nftApproved ? 'text-red-400 font-bold' : 'text-green-400 font-bold'}>
+            <span
+              className={
+                nftApproved
+                  ? 'text-red-400 font-bold'
+                  : 'text-green-400 font-bold'
+              }
+            >
               {nftApproved ? 'Sí (todos tus NFTs)' : 'No'}
             </span>
           </div>
@@ -250,7 +295,10 @@ export default function ApprovalTransactionBody({ pending }) {
       {risks.length > 0 && (
         <div className="bg-yellow-500/10 border border-yellow-500/20 p-3 rounded-xl space-y-1">
           {risks.map((risk, i) => (
-            <div key={i} className="flex items-start space-x-2 text-xs text-yellow-200">
+            <div
+              key={i}
+              className="flex items-start space-x-2 text-xs text-yellow-200"
+            >
               <AlertTriangle size={12} className="shrink-0 mt-0.5" />
               <span>{risk}</span>
             </div>
@@ -282,7 +330,9 @@ export default function ApprovalTransactionBody({ pending }) {
               <p className="text-gray-500 mb-1">Args (JSON)</p>
               <pre className="whitespace-pre-wrap break-all max-h-32 overflow-y-auto">
                 {JSON.stringify(
-                  decoded.args.map((a) => (typeof a === 'bigint' ? a.toString() : a)),
+                  decoded.args.map((a) =>
+                    typeof a === 'bigint' ? a.toString() : a
+                  ),
                   null,
                   2
                 )}
