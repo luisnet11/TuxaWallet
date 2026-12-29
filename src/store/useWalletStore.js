@@ -127,7 +127,6 @@ export const useWalletStore = create(
         });
       },
 
-      // ← CAMBIO: captura activeAccount al enviar (para polling sepa el origen)
       addPendingTransaction: (tx) => {
         const accountAddress = get().activeAccount?.address?.toLowerCase() || null;
         set((state) => ({
@@ -150,7 +149,6 @@ export const useWalletStore = create(
         }));
       },
 
-      // ← CAMBIO: usa accountAddress del tx (polling) o fallback a activeAccount
       addRecentlyConfirmed: (tx) => {
         const accountAddress =
           (tx.accountAddress && String(tx.accountAddress).toLowerCase()) ||
@@ -164,7 +162,6 @@ export const useWalletStore = create(
         }));
       },
 
-      // ← CAMBIO: filtra por cuenta activa (no borra items de otras cuentas)
       clearRecentlyConfirmed: () => {
         const activeAddr = get().activeAccount?.address?.toLowerCase();
         if (!activeAddr) {
@@ -254,11 +251,13 @@ export const useWalletStore = create(
             name: acc.name || `Cuenta ${i}`,
           }));
           const updatedBlob = { ...vaultBlob, accounts: accountsWithNames };
+          // ← NUEVO: elegir primera cuenta VISIBLE como active
+          const firstVisible = updatedBlob.accounts.find((a) => !a.hidden) || updatedBlob.accounts[0];
           set({
             vaultBlob: updatedBlob,
             isUnlocked: true,
             mnemonicSession: mnemonic,
-            activeAccount: updatedBlob.accounts[0],
+            activeAccount: firstVisible,
             isLoading: false,
             trackedTokens: trackedTokens && trackedTokens.length > 0 ? trackedTokens : DEFAULT_TOKENS,
           });
@@ -290,7 +289,8 @@ export const useWalletStore = create(
           error: null,
         }),
 
-      addNewAccount: () => {
+      // ← CAMBIO: acepta customName opcional
+      addNewAccount: (customName = null) => {
         const { vaultBlob, mnemonicSession, isLoading, isUnlocked } = get();
         if (isLoading) return;
         if (!isUnlocked || !mnemonicSession) {
@@ -299,19 +299,27 @@ export const useWalletStore = create(
         }
         set({ isLoading: true, error: null });
         try {
+          // Siguiente index = length (indices siempre únicos, incluso con hidden)
           const nextIndex = vaultBlob.accounts.length;
           const updatedBlob = addAccountToWallet(vaultBlob, mnemonicSession, nextIndex);
           const newAccounts = updatedBlob.accounts.map((acc, i) => ({
             ...acc,
             name: acc.name || `Cuenta ${i}`,
           }));
-          const newAccountAddress = newAccounts[nextIndex]?.address?.toLowerCase();
+          // Aplicar nombre custom si se dio
+          if (customName && customName.trim()) {
+            const idx = newAccounts.findIndex((a) => a.index === nextIndex);
+            if (idx >= 0) {
+              newAccounts[idx] = { ...newAccounts[idx], name: customName.trim() };
+            }
+          }
+          const newAccountAddress = newAccounts.find((a) => a.index === nextIndex)?.address?.toLowerCase();
           const newTimestamps = newAccountAddress
             ? { ...get().lastActivitiesViewAtByAccount, [newAccountAddress]: Date.now() }
             : get().lastActivitiesViewAtByAccount;
           set({
             vaultBlob: { ...updatedBlob, accounts: newAccounts },
-            activeAccount: newAccounts[nextIndex],
+            activeAccount: newAccounts.find((a) => a.index === nextIndex),
             isLoading: false,
             lastActivitiesViewAtByAccount: newTimestamps,
           });
@@ -323,7 +331,10 @@ export const useWalletStore = create(
       setActiveAccount: (accountIndex) => {
         const { vaultBlob } = get();
         const account = vaultBlob.accounts.find((a) => a.index === accountIndex);
-        if (account) set({ activeAccount: account, error: null });
+        // Defensivo: no permitir activar cuentas hidden
+        if (account && !account.hidden) {
+          set({ activeAccount: account, error: null });
+        }
       },
 
       updateAccountName: (accountIndex, newName) => {
@@ -340,7 +351,55 @@ export const useWalletStore = create(
               : activeAccount,
         });
       },
-     
+
+      // ← NUEVO: delete account (hide approach)
+      deleteAccount: (accountIndex) => {
+        const { vaultBlob, activeAccount } = get();
+        if (!vaultBlob) return;
+
+        const visibleAccounts = vaultBlob.accounts.filter((a) => !a.hidden);
+        if (visibleAccounts.length <= 1) {
+          set({ error: 'No puedes eliminar la última cuenta visible.' });
+          return;
+        }
+
+        const targetAccount = vaultBlob.accounts.find((a) => a.index === accountIndex);
+        if (!targetAccount || targetAccount.hidden) return;
+
+        // Marcar como hidden (no delete real — preserva derivación HD)
+        const updatedAccounts = vaultBlob.accounts.map((acc) =>
+          acc.index === accountIndex ? { ...acc, hidden: true } : acc
+        );
+
+        // Si era la cuenta activa, cambiar a la siguiente visible
+        let newActiveAccount = activeAccount;
+        if (activeAccount?.index === accountIndex) {
+          const remainingVisible = updatedAccounts.filter(
+            (a) => !a.hidden && a.index !== accountIndex
+          );
+          newActiveAccount = remainingVisible[0] || null;
+        }
+
+        set({
+          vaultBlob: { ...vaultBlob, accounts: updatedAccounts },
+          activeAccount: newActiveAccount,
+          error: null,
+        });
+      },
+
+      // ← NUEVO: restore account (opcional, para futuro "mostrar ocultas")
+      restoreAccount: (accountIndex) => {
+        const { vaultBlob } = get();
+        if (!vaultBlob) return;
+        const updatedAccounts = vaultBlob.accounts.map((acc) =>
+          acc.index === accountIndex ? { ...acc, hidden: false } : acc
+        );
+        set({
+          vaultBlob: { ...vaultBlob, accounts: updatedAccounts },
+          error: null,
+        });
+      },
+      
       getMnemonicForBackup: async (password) => {
         const { vaultBlob } = get();
         if (!vaultBlob) throw new Error('No hay billetera.');
@@ -590,4 +649,4 @@ export const useWalletStore = create(
       }),
     }
   )
-); 
+);
