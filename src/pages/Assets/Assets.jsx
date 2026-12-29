@@ -6,7 +6,7 @@ import { useWalletStore } from '../../store/useWalletStore.js';
 import { useBalances } from '../../hooks/useBalances.js';
 import { useDelayedFlag } from '../../hooks/useDelayedFlag.js';
 import { fetchTokenPrices } from '../../services/token.service.js';
-import { formatTokenAmount, formatUsd, toUsdNumber } from '../../utils/formatBalance.js';
+import { formatTokenAmount, formatFiat, toUsdNumber } from '../../utils/formatBalance.js';
 import { TOKEN_MAP, LEGACY_ETH_ERC20 } from '../../config/tokens.config.js';
 import TokenIcon from '../../components/TokenIcon.jsx';
 import TokenFilterModal from '../../components/TokenFilterModal.jsx';
@@ -15,21 +15,15 @@ import ConnectionBanner from '../../components/ConnectionBanner.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — Assets (v4 — preserva amount/fiat al volver a Send)
+ *  TUXAWALLET — Assets (v5 — formatFiat con fiatCurrency)
  * ============================================================================
- *  CAMBIOS v4:
- *    - FIX CRÍTICO: `handleTokenClick` ahora preserva `amount` y `fiat`
- *      cuando `returnTo === 'send'`. Antes: solo preservaba `address`,
- *      causando que el usuario perdiera la cantidad tecleada al cambiar de
- *      token en Send (bug reportado por Director).
- *    - Query params leídos al montar: `address`, `amount`, `fiat` (nuevos).
- *    - El navigation de vuelta a Send usa `URLSearchParams` completo (no
- *      concatenación manual) → más robusto.
+ *  CAMBIOS v5 (Fase 1 fiat fix):
+ *    - `formatUsd(usd)` → `formatFiat(usd, fiatCurrency)` para respetar la
+ *      moneda fiat seleccionada por el usuario.
+ *    - `fiatCurrency` ya estaba destructured del store (no requirió cambio
+ *      adicional en la lógica de prices: `fetchTokenPrices` ya recibe fiat).
  *
- *  NOTA sobre tokens NO tracked:
- *    Si el usuario selecciona un token que no está en trackedTokens (raro
- *    en esta página), el fallback en Send será 'native'. El amount se
- *    preserva igual pero puede confundir. Se acepta como trade-off.
+ *  CAMBIOS v4: preserva amount/fiat en retorno a Send.
  * ============================================================================
  */
 
@@ -38,7 +32,6 @@ export default function Assets() {
   const [searchParams] = useSearchParams();
   const returnTo = searchParams.get('returnTo');
   const addressParam = searchParams.get('address');
-  // ← NUEVO v4: leer amount y fiat para preservar en retorno a Send
   const amountParam = searchParams.get('amount');
   const fiatParam = searchParams.get('fiat');
 
@@ -129,13 +122,11 @@ export default function Assets() {
     return result;
   }, [allTokens, searchTerm, hideZero, sortOption, favoriteTokens, entry]);
 
-  // ← FIX v4: preserva amount y fiat al volver a Send
   const handleTokenClick = (token) => {
     if (returnTo === 'send') {
       const params = new URLSearchParams();
       params.set('token', token.address);
       if (addressParam) params.set('address', addressParam);
-      // ← NUEVO: preservar los campos del Send
       if (amountParam) params.set('amount', amountParam);
       if (fiatParam) params.set('fiat', fiatParam);
       navigate(`/send?${params.toString()}`);
@@ -288,7 +279,7 @@ export default function Assets() {
                         {noContract ? '--' : amountFormatted}
                       </p>
                       <p className="text-xs text-gray-400">
-                        {usd === null ? '--' : formatUsd(usd)}
+                        {usd === null ? '--' : formatFiat(usd, fiatCurrency)}
                       </p>
                     </div>
                   </button>
