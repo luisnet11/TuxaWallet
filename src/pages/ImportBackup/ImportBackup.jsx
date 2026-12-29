@@ -1,11 +1,28 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ChevronLeft, AlertCircle, UploadCloud, CheckCircle2 } from 'lucide-react';
+import {
+  ChevronLeft,
+  AlertCircle,
+  UploadCloud,
+  CheckCircle2,
+} from 'lucide-react';
 import { useWalletStore } from '../../store/useWalletStore.js';
 import { useAddressBookStore } from '../../store/useAddressBookStore.js';
 import { validatePasswordStrength } from '../../vault/crypto.service.js';
 import { restoreBackupFile } from '../../services/backup.service.js';
 import PasswordInput from '../../components/PasswordInput.jsx';
+
+/**
+ * ============================================================================
+ *  TUXAWALLET — ImportBackup (v3 — FIX M4: restore accounts metadata)
+ * ============================================================================
+ *  CAMBIOS v3:
+ *    - FIX M4: En handleStep2, llamar `restoreAccountsMetadata` justo después
+ *      de `importExistingWallet`. Antes: solo se restauraba Cuenta 0. Ahora
+ *      las cuentas adicionales (Cuenta 1, Cuenta 2, ...) se derivan desde el
+ *      mnemonic + se aplican name/hidden del backup.
+ * ============================================================================
+ */
 
 export default function ImportBackup() {
   const navigate = useNavigate();
@@ -17,10 +34,10 @@ export default function ImportBackup() {
   const [backupPassword, setBackupPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
-  
+
   const [decryptedData, setDecryptedData] = useState(null);
   const [recoveredMnemonic, setRecoveredMnemonic] = useState(null);
-  
+
   const [error, setError] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
 
@@ -55,15 +72,12 @@ export default function ImportBackup() {
     setError('');
     try {
       const data = await restoreBackupFile(backupFile, backupPassword);
-      
-      // Si es un respaldo v2 (nuevo), ya tenemos la semilla directamente
+
       if (data.mnemonic) {
         setRecoveredMnemonic(data.mnemonic);
         setDecryptedData(data);
         setStep(2);
       } else if (data.vaultBlob) {
-        // Respaldo v1 (antiguo). Requiere clave vieja (no implementado para no confundir al usuario).
-        // Como el Director pidió eliminar la clave vieja, pedimos re-exportar.
         throw new Error('Este es un archivo de respaldo antiguo. Por favor, expórtalo de nuevo desde la configuración de la billetera para usar el nuevo formato seguro.');
       } else {
         throw new Error('El archivo no contiene una billetera válida.');
@@ -90,16 +104,21 @@ export default function ImportBackup() {
     setIsProcessing(true);
     setError('');
     try {
-      // 1. Importa la billetera con la nueva clave (crea el nuevo vaultBlob y la deja desbloqueada)
+      // 1. Importa la billetera con la nueva clave (crea el nuevo vaultBlob con solo cuenta 0)
       await importExistingWallet(recoveredMnemonic, newPassword);
 
-      // 2. Merge de tokens y contactos sin apagar la sesión
+      // 2. ← FIX M4: restaurar accounts metadata del backup (cuentas 1, 2, ...)
+      // Deriva cada cuenta desde mnemonic (no confía en address del backup).
+      // Aplica name + hidden. Elige firstVisible como activeAccount.
+      useWalletStore.getState().restoreAccountsMetadata(decryptedData.accounts || []);
+
+      // 3. Merge de tokens y contactos sin apagar la sesión
       const currentState = useWalletStore.getState();
-      
+
       const mergedTokens = [...currentState.trackedTokens];
       if (decryptedData.trackedTokens) {
-        decryptedData.trackedTokens.forEach(t => {
-          if (!mergedTokens.find(x => x.address.toLowerCase() === t.address.toLowerCase())) {
+        decryptedData.trackedTokens.forEach((t) => {
+          if (!mergedTokens.find((x) => x.address.toLowerCase() === t.address.toLowerCase())) {
             mergedTokens.push(t);
           }
         });
@@ -123,13 +142,13 @@ export default function ImportBackup() {
       setIsProcessing(false);
     }
   };
-
+  
   return (
     <div className="min-h-screen bg-gray-950 text-white flex flex-col items-center p-6">
       <div className="w-full max-w-md">
         <div className="flex items-center space-x-4 mb-6">
-          <button 
-            onClick={() => step > 1 ? setStep(step - 1) : navigate('/welcome')} 
+          <button
+            onClick={() => (step > 1 ? setStep(step - 1) : navigate('/welcome'))}
             className="p-2 bg-gray-900 rounded-lg hover:bg-gray-800 transition-colors flex-shrink-0"
           >
             <ChevronLeft size={20} />
@@ -137,28 +156,49 @@ export default function ImportBackup() {
           <h1 className="text-2xl font-bold">Restaurar Respaldo</h1>
         </div>
 
-        {error && <div className="bg-red-900/50 border border-red-500 text-red-200 p-3 rounded-lg mb-4 text-sm flex items-center gap-2"><AlertCircle size={16}/> {error}</div>}
+        {error && (
+          <div className="bg-red-900/50 border border-red-500 text-red-200 p-3 rounded-lg mb-4 text-sm flex items-center gap-2">
+            <AlertCircle size={16} /> {error}
+          </div>
+        )}
 
         {/* PASO 1 */}
         {step === 1 && (
           <div className="space-y-4">
-            <p className="text-gray-400 text-sm mb-2">Sube tu archivo .json e ingresa la contraseña que usaste al exportarlo.</p>
-            
+            <p className="text-gray-400 text-sm mb-2">
+              Sube tu archivo .json e ingresa la contraseña que usaste al exportarlo.
+            </p>
+
             <div className="bg-gray-900 border border-dashed border-gray-700 rounded-xl p-6 text-center">
               <UploadCloud size={32} className="mx-auto text-gray-500 mb-2" />
               <p className="text-sm text-gray-300 mb-2">Selecciona tu archivo .json</p>
-              <input type="file" accept=".json" onChange={handleFileUpload} className="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-purple-600/20 file:text-purple-400 hover:file:bg-purple-600/40 cursor-pointer" />
+              <input
+                type="file"
+                accept=".json"
+                onChange={handleFileUpload}
+                className="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-purple-600/20 file:text-purple-400 hover:file:bg-purple-600/40 cursor-pointer"
+              />
             </div>
 
             {backupFile && (
               <div className="bg-green-500/10 border border-green-500/20 text-green-400 p-3 rounded-lg text-sm flex items-center gap-2">
-                <CheckCircle2 size={16}/> Archivo cargado. Ingresa la clave de respaldo.
+                <CheckCircle2 size={16} /> Archivo cargado. Ingresa la clave de respaldo.
               </div>
             )}
 
-            <PasswordInput label="Contraseña del Respaldo" value={backupPassword} onChange={(e) => setBackupPassword(e.target.value)} placeholder="La clave que usaste al exportar" isValid={backupPassword.length > 0} />
+            <PasswordInput
+              label="Contraseña del Respaldo"
+              value={backupPassword}
+              onChange={(e) => setBackupPassword(e.target.value)}
+              placeholder="La clave que usaste al exportar"
+              isValid={backupPassword.length > 0}
+            />
 
-            <button onClick={handleStep1} disabled={!backupFile || !backupPassword || isProcessing} className="w-full bg-purple-600 hover:bg-purple-500 text-white font-bold py-3 rounded-lg transition-colors disabled:opacity-50 mt-4">
+            <button
+              onClick={handleStep1}
+              disabled={!backupFile || !backupPassword || isProcessing}
+              className="w-full bg-purple-600 hover:bg-purple-500 text-white font-bold py-3 rounded-lg transition-colors disabled:opacity-50 mt-4"
+            >
               {isProcessing ? 'Abriendo paquete...' : 'Siguiente'}
             </button>
           </div>
@@ -167,12 +207,30 @@ export default function ImportBackup() {
         {/* PASO 2 */}
         {step === 2 && (
           <div className="space-y-4">
-            <p className="text-gray-400 text-sm mb-2">¡Semilla recuperada! Ahora crea una <strong>nueva contraseña</strong> para proteger esta billetera en este dispositivo.</p>
+            <p className="text-gray-400 text-sm mb-2">
+              ¡Semilla recuperada! Ahora crea una <strong>nueva contraseña</strong> para proteger esta billetera en este dispositivo.
+            </p>
 
-            <PasswordInput label="Nueva Contraseña" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="Nueva clave local" isValid={validatePasswordStrength(newPassword).valid} />
-            <PasswordInput label="Confirmar Nueva Contraseña" value={confirmNewPassword} onChange={(e) => setConfirmNewPassword(e.target.value)} placeholder="Repite la nueva clave" isValid={newPassword === confirmNewPassword && newPassword.length > 0} />
+            <PasswordInput
+              label="Nueva Contraseña"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="Nueva clave local"
+              isValid={validatePasswordStrength(newPassword).valid}
+            />
+            <PasswordInput
+              label="Confirmar Nueva Contraseña"
+              value={confirmNewPassword}
+              onChange={(e) => setConfirmNewPassword(e.target.value)}
+              placeholder="Repite la nueva clave"
+              isValid={newPassword === confirmNewPassword && newPassword.length > 0}
+            />
 
-            <button onClick={handleStep2} disabled={!newPassword || !confirmNewPassword || isProcessing} className="w-full bg-purple-600 hover:bg-purple-500 text-white font-bold py-3 rounded-lg transition-colors disabled:opacity-50 mt-4">
+            <button
+              onClick={handleStep2}
+              disabled={!newPassword || !confirmNewPassword || isProcessing}
+              className="w-full bg-purple-600 hover:bg-purple-500 text-white font-bold py-3 rounded-lg transition-colors disabled:opacity-50 mt-4"
+            >
               {isProcessing ? 'Restaurando...' : 'Restaurar y Entrar'}
             </button>
           </div>
@@ -180,4 +238,4 @@ export default function ImportBackup() {
       </div>
     </div>
   );
-                       }
+}
