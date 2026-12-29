@@ -11,7 +11,7 @@ import { useDelayedFlag } from '../../hooks/useDelayedFlag.js';
 import useIncomingCheck from '../../hooks/useIncomingCheck.js';
 import { fetchSponsoredGasStatus } from '../../services/gas.service.js';
 import { fetchTokenPrices } from '../../services/token.service.js';
-import { toUsdNumber, formatUsd } from '../../utils/formatBalance.js';
+import { toUsdNumber, formatFiat } from '../../utils/formatBalance.js';
 import { LEGACY_ETH_ERC20 } from '../../config/tokens.config.js';
 import AccountAvatar from '../../components/AccountAvatar.jsx';
 
@@ -23,12 +23,13 @@ import ConnectionBanner from '../../components/ConnectionBanner.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — Dashboard (v6 — incoming check)
+ *  TUXAWALLET — Dashboard (v7 — formatFiat con fiatCurrency)
  * ============================================================================
- *  CAMBIOS v6:
- *    - NUEVO: llama `useIncomingCheck()` al montar. Detecta incoming txs
- *      nuevas (post lastActivitiesViewAt) y activa `hasUnseenIncoming` →
- *      badge cyan 🔵 en BottomNav Activities.
+ *  CAMBIOS v7 (Fase 1 fiat fix):
+ *    - Reemplazado `formatUsd(totalUsd)` por `formatFiat(totalUsd, fiatCurrency)`
+ *      para respetar la moneda fiat seleccionada por el usuario.
+ *    - `fiatCurrency` ya estaba disponible vía useWalletStore (shallow).
+ *    - `fetchTokenPrices` ya recibe fiatCurrency → prices ya vienen en fiat correcto.
  * ============================================================================
  */
 
@@ -46,7 +47,6 @@ export default function Dashboard() {
     }))
   );
 
-  // ← NUEVO v6: incoming check (badge cyan si detecta incoming nuevas)
   useIncomingCheck();
 
   const { entry, isInitialLoading, isRefreshing, refetch } = useBalances();
@@ -263,7 +263,9 @@ export default function Dashboard() {
               </p>
               <div className="flex items-end space-x-2">
                 <h2 className="text-4xl font-bold tracking-tight">
-                  {hideBalance ? '****' : `${isPartial ? '~' : ''}${formatUsd(totalUsd)}`}
+                  {hideBalance
+                    ? '****'
+                    : `${isPartial ? '~' : ''}${formatFiat(totalUsd, fiatCurrency)}`}
                 </h2>
               </div>
             </div>
