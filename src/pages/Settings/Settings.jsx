@@ -6,28 +6,32 @@ import {
   Clock, ShieldCheck, Link2, Copy, Trash2, Plus,
 } from 'lucide-react';
 import { useWalletStore } from '../../store/useWalletStore.js';
-import { useAddressBookStore } from '../../store/useAddressBookStore.js';
 import { useProviderPermissionsStore } from '../../store/useProviderPermissionsStore.js';
-import { createBackupFile } from '../../services/backup.service.js';
 import { tuxaProvider } from '../../services/walletProvider.js';
 import { findFiatByCode } from '../../config/fiats.config.js';
 import FiatSelectorModal from '../../components/FiatSelectorModal.jsx';
+import ExportBackupModal from '../../components/ExportBackupModal.jsx';
 import AccountAvatar from '../../components/AccountAvatar.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — Settings (v5 — rewrite matching mockup Gemini)
+ *  TUXAWALLET — Settings (v6 — FIX C5: Export backup con verificación de pass)
  * ============================================================================
- *  CAMBIOS v5 (Fase 2 accounts + mockup Gemini):
- *    - REDISEÑO visual: header con subtitle "Red Tuxachain • Activa"
- *    - Fiat: dropdown que abre FiatSelectorModal (antes radios apilados)
- *    - Cuentas: rename inline con FIX (e.stopPropagation en actions) +
- *      delete button + copy address + "+ Añadir" en header
- *    - Auto-lock: native <select> (antes radios)
- *    - Modo seguro: toggle + status "Activado"/"Desactivado"
- *    - DApps: empty state cuando no hay; lista cuando hay
- *    - Seed phrase: row sobria (no caja roja grande)
- *    - Filtra cuentas hidden en la lista
+ *  CAMBIOS v6:
+ *    - FIX C5 CRÍTICO: Removido handleExportBackup (usaba prompt() inseguro
+ *      sin verificar password maestra). Ahora abre ExportBackupModal que
+ *      verifica password maestra + valida nueva + confirm + rate limiting.
+ *    - Removed imports: createBackupFile, useAddressBookStore (solo usados
+ *      en handleExportBackup).
+ *    - Added import: ExportBackupModal.
+ *    - Added state: showExportModal.
+ *    - Changed button onClick: handleExportBackup → setShowExportModal(true).
+ *    - Added JSX: <ExportBackupModal />.
+ *
+ *  CAMBIOS v5: rewrite matching mockup Gemini (fiat dropdown, cuentas, etc).
+ *  CAMBIOS v4: paranoid mode + DApps conectadas.
+ *  CAMBIOS v3: auto-lock configurable.
+ *  CAMBIOS v2: rate limiting en Reveal Seed.
  * ============================================================================
  */
 
@@ -54,7 +58,6 @@ export default function Settings() {
     requirePasswordOnSign, setRequirePasswordOnSign,
     addNewAccount, deleteAccount,
   } = useWalletStore();
-  const { contacts } = useAddressBookStore();
   const connectedDapps = useProviderPermissionsStore((s) => s.connectedDapps);
 
   // UI state
@@ -62,6 +65,8 @@ export default function Settings() {
   const [editName, setEditName] = useState('');
   const [showFiatModal, setShowFiatModal] = useState(false);
   const [copiedAddress, setCopiedAddress] = useState(null);
+  // ← NEW: modal de export backup (FIX C5)
+  const [showExportModal, setShowExportModal] = useState(false);
 
   // Seed modal state
   const [showSeedModal, setShowSeedModal] = useState(false);
@@ -200,48 +205,6 @@ export default function Settings() {
     setRevealedMnemonic('');
     setPassword('');
     setSeedError('');
-  };
-
-  // Backup handler
-  const handleExportBackup = async () => {
-    const pwd = prompt('Crea una contraseña segura para cifrar el archivo de respaldo:');
-    if (!pwd) return;
-
-    try {
-      const walletState = useWalletStore.getState();
-      const bookState = useAddressBookStore.getState();
-
-      const mnemonic = walletState.mnemonicSession;
-      if (!mnemonic) {
-        throw new Error('No se pudo acceder a la semilla. Vuelve a desbloquear la billetera.');
-      }
-
-      const dataToBackup = {
-        trackedTokens: walletState.trackedTokens,
-        favoriteTokens: walletState.favoriteTokens,
-        hiddenTokens: walletState.hiddenTokens,
-        fiatCurrency: walletState.fiatCurrency,
-        addressBook: bookState.contacts,
-      };
-
-      const encryptedFile = await createBackupFile(dataToBackup, pwd, mnemonic);
-
-      const blob = new Blob([JSON.stringify(encryptedFile, null, 2)], {
-        type: 'application/json',
-      });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `tuxawallet-backup-${new Date().toISOString().split('T')[0]}.json`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-
-      alert('¡Respaldo generado y descargado con éxito!');
-    } catch (err) {
-      alert('Error al generar el respaldo: ' + (err?.message || 'Desconocido'));
-    }
   };
 
   // DApps handlers
@@ -564,7 +527,7 @@ return (
           </div>
         </div>
       </section>
-      
+     
         {/* DAPPS CONECTADAS */}
         <section>
           <div className="flex items-center space-x-2 mb-3">
@@ -638,8 +601,9 @@ return (
             <p className="text-xs text-gray-400 mt-1 mb-3">
               Incluye acceso a la billetera, contactos y tokens. Descarga un archivo cifrado.
             </p>
+            {/* ← FIX C5: onclick abre el modal seguro (antes usaba prompt() inseguro) */}
             <button
-              onClick={handleExportBackup}
+              onClick={() => setShowExportModal(true)}
               className="w-full bg-blue-600/20 hover:bg-blue-600/30 text-blue-400 font-bold py-2.5 rounded-lg transition-colors flex items-center justify-center space-x-2 text-sm"
             >
               <Download size={16} />
@@ -655,6 +619,12 @@ return (
         onClose={() => setShowFiatModal(false)}
         currentFiat={fiatCurrency}
         onSelect={(code) => setFiatCurrency(code)}
+      />
+
+      {/* ← NEW C5: Export Backup Modal (seguro, con verificación de password maestra) */}
+      <ExportBackupModal
+        isOpen={showExportModal}
+        onClose={() => setShowExportModal(false)}
       />
 
       {/* Seed Phrase Modal */}
@@ -737,4 +707,4 @@ return (
       )}
     </div>
   );
-}
+} 
