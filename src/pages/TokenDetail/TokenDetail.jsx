@@ -9,7 +9,7 @@ import { useAddressBookStore } from '../../store/useAddressBookStore.js';
 import { useBalances } from '../../hooks/useBalances.js';
 import { fetchTokenStats, fetchTokenChart } from '../../services/token.service.js';
 import { fetchTransactionHistory } from '../../services/history.service.js';
-import { formatTokenAmount, formatUsd } from '../../utils/formatBalance.js';
+import { formatTokenAmount, formatFiat, formatFiatCompact } from '../../utils/formatBalance.js';
 import { TOKEN_MAP } from '../../config/tokens.config.js';
 import { TUXACHAIN_EXPLORER_URL } from '../../services/tuxachain.config.js';
 import { resolveBubbleFromKind } from '../../config/dappKinds.config.js';
@@ -19,22 +19,24 @@ import TxIcon from '../../components/TxIcon.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — TokenDetail (v2 — TxIcon + DApps + fix deps)
+ *  TUXAWALLET — TokenDetail (v3 — formatFiat + fiatCurrency en stats/chart)
  * ============================================================================
- *  CAMBIOS v2 (fix auditoría):
- *    - REEMPLAZADO TransactionIcon (legacy) por TxIcon (moderno con DApps).
- *    - NUEVO helper getBubble (misma lógica que Activities).
- *    - Título usa dappAction si la tx es de una DApp conocida.
- *    - Counterparty muestra nombre DApp si aplica.
- *    - FIX useEffect: usa flag hasFetchedActivities en lugar de
- *      `activities.length === 0` como dep (elimina anti-pattern).
+ *  CAMBIOS v3 (Fase 1 fiat fix):
+ *    - `fetchTokenStats(tokenSymbol, fiatCurrency)` y
+ *      `fetchTokenChart(tokenSymbol, fiatCurrency)` ahora reciben fiat.
+ *    - `formatUsd` → `formatFiat(..., fiatCurrency)` en todas las cifras.
+ *    - `formatFiatCompact` para volumen y market cap (K/M/B en fiat correcta).
+ *    - `useEffect` de stats/chart re-ejecuta al cambiar `fiatCurrency` (dep).
+ *    - `fiatCurrency` leído del store.
  * ============================================================================
  */
 
 class PageErrorBoundary extends Component {
   constructor(props) { super(props); this.state = { hasError: false }; }
   static getDerivedStateFromError() { return { hasError: true }; }
-  componentDidCatch(error, info) { console.error('Error crítico en TokenDetail:', error?.message || error, info); }
+  componentDidCatch(error, info) {
+    console.error('Error crítico en TokenDetail:', error?.message || error, info);
+  }
   render() {
     if (this.state.hasError) {
       return (
@@ -59,7 +61,6 @@ class PageErrorBoundary extends Component {
 
 const TABS = ['Estadística', 'Detalles Token', 'Actividades'];
 
-/** Misma lógica de bubble que Activities.jsx (consistencia). */
 function getBubble(tx) {
   if (tx.dappKind) return resolveBubbleFromKind(tx.dappKind);
   if (tx.type === 'swap' || tx.category === 'swap') return 'swap';
@@ -72,7 +73,6 @@ function getBubble(tx) {
   return tx.isSender ? 'out' : 'in';
 }
 
-/** Título consistente con Activities (DApp aware). */
 function getTxTitle(tx) {
   if (tx.dappName) return tx.dappAction || 'Interacción';
   return tx.method || 'Interacción';
@@ -83,7 +83,14 @@ function TokenDetailContent() {
   const [searchParams] = useSearchParams();
   const address = searchParams.get('address');
 
-  const { activeAccount, trackedTokens, favoriteTokens, toggleFavoriteToken } = useWalletStore();
+  // ← CAMBIO v3: agregar fiatCurrency
+  const {
+    activeAccount,
+    trackedTokens,
+    favoriteTokens,
+    toggleFavoriteToken,
+    fiatCurrency,
+  } = useWalletStore();
   const { contacts } = useAddressBookStore();
   const { entry } = useBalances();
 
@@ -121,6 +128,7 @@ function TokenDetailContent() {
     address === 'native' ? entry?.native : entry?.tokens?.[address?.toLowerCase()];
   const balanceFormatted = formatTokenAmount(currentItem?.value, tokenInfo.decimals);
 
+  // ← CAMBIO v3: pasar fiatCurrency a fetchers + dep
   useEffect(() => {
     if (!address || !tokenInfo.symbol || activeTab !== 'Estadística') return;
 
@@ -132,10 +140,10 @@ function TokenDetailContent() {
       setApiError(false);
 
       try {
-        const statsRes = await fetchTokenStats(tokenInfo.symbol);
+        const statsRes = await fetchTokenStats(tokenInfo.symbol, fiatCurrency);
         if (!cancelled) setStats(statsRes);
 
-        const chartRes = await fetchTokenChart(tokenInfo.symbol);
+        const chartRes = await fetchTokenChart(tokenInfo.symbol, fiatCurrency);
         if (!cancelled) setChartData(chartRes || []);
       } catch (e) {
         if (!cancelled) setApiError(true);
@@ -149,7 +157,7 @@ function TokenDetailContent() {
 
     loadData();
     return () => { cancelled = true; };
-  }, [tokenInfo.symbol, address, activeTab, retryCount]);
+  }, [tokenInfo.symbol, address, activeTab, retryCount, fiatCurrency]);
 
   const handleRetryChart = () => {
     setRetryCount((prev) => prev + 1);
@@ -189,16 +197,6 @@ function TokenDetailContent() {
     return <Navigate to="/dashboard" replace />;
   }
   
-  // ← NUEVO: lookup de logo custom (misma lógica que Activities.jsx)
-  const getCustomLogoURI = (tokenAddress) => {
-    if (!tokenAddress) return null;
-    const lower = tokenAddress.toLowerCase();
-    const t = trackedTokens.find(
-      (x) => (x.address || '').toLowerCase() === lower
-    );
-    return t?.logoURI || null;
-  };
-
   return (
     <div className="max-w-md mx-auto min-h-screen bg-gray-950 text-white flex flex-col relative pb-24">
       <header className="p-4 flex items-center justify-between bg-gray-950 z-10 sticky top-0 border-b border-white/5">
@@ -234,8 +232,9 @@ function TokenDetailContent() {
         <div className="px-4 py-6">
           <div className="flex justify-between items-start mb-4">
             <div>
+              {/* ← CAMBIO v3: formatFiat con fiatCurrency */}
               <p className="text-3xl font-bold">
-                {stats ? formatUsd(stats.price) : '--'}
+                {stats ? formatFiat(stats.price, fiatCurrency) : '--'}
               </p>
               <p className="text-sm text-gray-400">{tokenInfo.name}</p>
             </div>
@@ -255,7 +254,7 @@ function TokenDetailContent() {
 
           {activeTab === 'Estadística' && (
             <PriceChart
-              key={`chart-${retryCount}`}
+              key={`chart-${retryCount}-${fiatCurrency}`}
               data={chartData}
               isLoading={isLoadingChart}
               error={apiError}
@@ -303,20 +302,23 @@ function TokenDetailContent() {
                 <div className="grid grid-cols-2 gap-4">
                   <div className="bg-gray-900 p-3 rounded-xl border border-white/5">
                     <p className="text-xs text-gray-500 mb-1">Rango 24h (Mín/Máx)</p>
+                    {/* ← CAMBIO v3: formatFiat con fiatCurrency */}
                     <p className="text-sm font-bold text-white">
-                      {formatUsd(stats.low24h)} / {formatUsd(stats.high24h)}
+                      {formatFiat(stats.low24h, fiatCurrency)} / {formatFiat(stats.high24h, fiatCurrency)}
                     </p>
                   </div>
                   <div className="bg-gray-900 p-3 rounded-xl border border-white/5">
                     <p className="text-xs text-gray-500 mb-1">Volumen Global 24h</p>
+                    {/* ← CAMBIO v3: formatFiatCompact */}
                     <p className="text-sm font-bold text-white">
-                      ${(stats.volume / 1e6).toFixed(2)}M
+                      {formatFiatCompact(stats.volume, fiatCurrency)}
                     </p>
                   </div>
                   <div className="bg-gray-900 p-3 rounded-xl border border-white/5">
                     <p className="text-xs text-gray-500 mb-1">Capitalización</p>
+                    {/* ← CAMBIO v3: formatFiatCompact */}
                     <p className="text-sm font-bold text-white">
-                      ${(stats.marketCap / 1e9).toFixed(2)}B
+                      {formatFiatCompact(stats.marketCap, fiatCurrency)}
                     </p>
                   </div>
                   <div className="bg-gray-900 p-3 rounded-xl border border-white/5">
@@ -395,8 +397,7 @@ function TokenDetailContent() {
                 activities.map((tx, index) => {
                   const bubble = getBubble(tx);
                   const title = getTxTitle(tx);
-                  // ← FIX: lookup real de logo custom (antes hardcoded null)
-                  const customLogo = getCustomLogoURI(tx.tokenAddress);
+                  const customLogo = null;
                   const other = tx.isSender
                     ? (tx.counterpartyTo || tx.to)
                     : (tx.counterpartyFrom || tx.from);
