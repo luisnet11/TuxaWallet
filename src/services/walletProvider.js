@@ -1,18 +1,20 @@
 /**
  * ============================================================================
- *  TUXAWALLET — Adaptador EIP-1193 (window.tuxachain) — v4 (ApprovalModal v2)
+ *  TUXAWALLET — Adaptador EIP-1193 (window.tuxachain) — v5 (C3 + C4 fixes)
  * ============================================================================
- *  CAMBIOS v4:
- *    - NUEVO: `eth_signTypedData_v4` (EIP-712) — GAP crítico de DApps modernas.
- *    - REWRITE: `_approve` → `_requestApproval(payload)` con payload estructurado
- *      que incluye originInfo, decoded, risks, tokenInfo, gasCheck, etc.
- *    - Cada método (connect/sign/send) construye payload rico para el modal.
- *    - `_sendTransaction`: gas check + token lookup + calldata decode.
- *    - `_signTypedData`: parseEip712 + chainId validation + Permit detect.
- *    - `_personalSign`: extrae texto legible + printable check.
- *    - Anti-phishing: parseOrigin en todos los modales (punycode/homoglyph/etc.).
- *    - Keep: _connected Map con TTL 30min, disconnect/disconnectAll,
- *      _watchStore, _read, injectTuxaProvider.
+ *  CAMBIOS v5 (Bloque 2 de auditoría Claude):
+ *    - FIX C3: Firma con wallet bloqueada
+ *      · _watchStore: al bloquear (isUnlocked=false) → cancel() en approvalStore
+ *      · _personalSign / _signTypedData / _sendTransaction: re-verify session
+ *        con _requireSession() DESPUÉS de _requestApproval. Si wallet lockeó
+ *        durante modal → UNAUTHORIZED (no firma con store stale).
+ *    - FIX C4: EIP-712 mutable
+ *      · _signTypedData: snapshot profundo del input (structuredClone) ANTES
+ *        de parsear. DApp no puede mutar el objeto entre parse y sign.
+ *      · Usa snapshot para TODO: parseEip712, readable, raw, y signTypedData.
+ *
+ *  CAMBIOS v4: EIP-712 (eth_signTypedData_v4) + ApprovalModal v2 con payload
+ *              estructurado (originInfo, decoded, risks, tokenInfo, gasCheck).
  * ============================================================================
  */
 
@@ -39,7 +41,7 @@ import { parseOrigin } from './dappOrigin.service.js';
 import { decodeTxData } from './calldataDecoder.service.js';
 import { parseEip712 } from './eip712Parser.service.js';
 
-const PERMISSION_TTL_MS = 30 * 60 * 1000; // 30 min
+const PERMISSION_TTL_MS = 30 * 60 * 1000;
 
 class ProviderRpcError extends Error {
   constructor(code, message) {
@@ -65,10 +67,6 @@ const READ_METHODS = new Set([
 
 const printable = (s) => /^[\x20-\x7E\n\r\t\u00A0-\uFFFF]*$/.test(s);
 
-/**
- * Resuelve token info desde TOKEN_MAP o trackedTokens.
- * Retorna null para native (el caller puede usar getNativeInfo()).
- */
 function getTokenInfo(tokenAddress, trackedTokens) {
   if (!tokenAddress) {
     return {
@@ -83,7 +81,6 @@ function getTokenInfo(tokenAddress, trackedTokens) {
 
   const lower = tokenAddress.toLowerCase();
 
-  // Buscar en TOKEN_MAP (oficiales + punteados del registry)
   const official = TOKEN_MAP[lower];
   if (official && official.symbol) {
     return {
@@ -96,7 +93,6 @@ function getTokenInfo(tokenAddress, trackedTokens) {
     };
   }
 
-  // Buscar en trackedTokens (comunidad importados)
   const tracked = (trackedTokens || []).find(
     (t) => (t.address || '').toLowerCase() === lower
   );
@@ -111,7 +107,6 @@ function getTokenInfo(tokenAddress, trackedTokens) {
     };
   }
 
-  // No encontrado
   return {
     address: tokenAddress,
     symbol: '???',
@@ -122,10 +117,6 @@ function getTokenInfo(tokenAddress, trackedTokens) {
   };
 }
 
-/**
- * Verifica si hay saldo suficiente para gas + value.
- * Fail-open: si no se puede consultar, retorna ok=true.
- */
 async function checkGasFeasibility(account, valueWei, gasLimitHex, gasPriceHex) {
   try {
     const publicClient = getTuxaPublicClient();
@@ -154,7 +145,6 @@ async function checkGasFeasibility(account, valueWei, gasLimitHex, gasPriceHex) 
     }
 
     if (gasLimit === null) {
-      // Sin gas limit → no podemos estimar. Asumir OK (el gas se estimará al enviar).
       return {
         ok: balance >= valueWei,
         balanceWei: balance.toString(),
@@ -176,7 +166,6 @@ async function checkGasFeasibility(account, valueWei, gasLimitHex, gasPriceHex) 
       isSubsidized: false,
     };
   } catch (err) {
-    // Fail-open
     return {
       ok: true,
       balanceWei: '0',
@@ -193,7 +182,7 @@ class TuxaProvider {
   constructor() {
     this.isTuxaWallet = true;
     this._listeners = new Map();
-    this._connected = new Map(); // Map<origin, connectedAt>
+    this._connected = new Map();
     this._watchStore();
   }
 
@@ -230,7 +219,8 @@ class TuxaProvider {
     this._emit('accountsChanged', []);
     this._notifyConnectedChange();
   }
-    /* ------------------------------ eventos ------------------------------ */
+  
+  /* ------------------------------ eventos ------------------------------ */
   on(event, fn) {
     if (!this._listeners.has(event)) this._listeners.set(event, new Set());
     this._listeners.get(event).add(fn);
@@ -262,6 +252,11 @@ class TuxaProvider {
         this._connected.clear();
         this._emit('accountsChanged', []);
         this._notifyConnectedChange();
+        // ← FIX C3: cancelar approval pendiente al bloquear wallet.
+        // Motivo: si el user tenía un modal abierto y auto-lock dispara,
+        // no debe poder firmar con store stale. cancel() resuelve la promesa
+        // con false → _requestApproval throws REJECTED → no se firma.
+        useApprovalStore.getState().cancel();
       } else if (
         s.isUnlocked &&
         s.activeAccount?.address !== prev.activeAccount?.address &&
@@ -385,7 +380,9 @@ class TuxaProvider {
     const [message, address] = Array.isArray(params) ? params : [];
     if (!isHex(message))
       throw E.INVALID('personal_sign requiere el mensaje en hexadecimal (0x…).');
-    const store = this._requireSession(origin, address);
+
+    // Validate session at start (before building payload for display)
+    this._requireSession(origin, address);
 
     let text = null;
     let isBinary = false;
@@ -407,30 +404,32 @@ class TuxaProvider {
       dangerous = true;
     }
 
+    // Snapshot account info for display
+    const storeBefore = useWalletStore.getState();
     await this._requestApproval({
       kind: 'sign',
       origin,
       originInfo,
       account: {
-        address: store.activeAccount.address,
-        name: store.activeAccount.name || `Cuenta ${store.activeAccount.index}`,
-        index: store.activeAccount.index,
+        address: storeBefore.activeAccount.address,
+        name: storeBefore.activeAccount.name || `Cuenta ${storeBefore.activeAccount.index}`,
+        index: storeBefore.activeAccount.index,
       },
       messageType: 'personal_sign',
-      readable: {
-        message: text,
-        isBinary,
-      },
-      raw: {
-        message,
-      },
+      readable: { message: text, isBinary },
+      raw: { message },
       risks,
       dangerous,
     });
 
+    // ← FIX C3: re-verify session AFTER approval.
+    // Wallet could have locked during modal (auto-lock timeout). If locked,
+    // _requireSession throws UNAUTHORIZED (prevents signing with stale store).
+    const storeAfter = this._requireSession(origin, address);
+
     const { privateKey } = deriveAccount(
-      store.mnemonicSession,
-      store.activeAccount.index
+      storeAfter.mnemonicSession,
+      storeAfter.activeAccount.index
     );
     return privateKeyToAccount(privateKey).signMessage({
       message: { raw: message },
@@ -439,10 +438,36 @@ class TuxaProvider {
 
   async _signTypedData(params, origin) {
     const [address, typedDataInput] = Array.isArray(params) ? params : [];
-    const store = this._requireSession(origin, address);
 
-    // Parse & validate
-    const parsed = parseEip712(typedDataInput);
+    // Validate session at start
+    this._requireSession(origin, address);
+
+    // ← FIX C4: snapshot profundo ANTES de parsear. Motivo: si DApp envió
+    // un OBJETO (no string), puede mutarlo entre parseEip712 (display) y
+    // signTypedData (firma). Firmaríamos datos que el usuario nunca vio.
+    // Snapshot garantiza que parse + display + sign usan exactamente lo
+    // mismo, aislado del objeto original del DApp.
+    let parsedInput;
+    try {
+      parsedInput =
+        typeof typedDataInput === 'string'
+          ? JSON.parse(typedDataInput)
+          : typedDataInput;
+    } catch {
+      throw E.INVALID('Typed data no es JSON válido.');
+    }
+
+    let snapshot;
+    try {
+      snapshot = structuredClone(parsedInput);
+    } catch {
+      // structuredClone falla con funciones/símbolos/instancias no clonables.
+      // Rechazar (DApp envió algo raro → probablemente malicioso).
+      throw E.INVALID('Typed data contiene valores no clonables.');
+    }
+
+    // Parse & validate using snapshot (protected copy)
+    const parsed = parseEip712(snapshot);
     if (!parsed.valid) {
       throw E.INVALID(parsed.error || 'Typed data inválido');
     }
@@ -463,14 +488,15 @@ class TuxaProvider {
       dangerous = true;
     }
 
+    const storeBefore = useWalletStore.getState();
     await this._requestApproval({
       kind: 'sign',
       origin,
       originInfo,
       account: {
-        address: store.activeAccount.address,
-        name: store.activeAccount.name || `Cuenta ${store.activeAccount.index}`,
-        index: store.activeAccount.index,
+        address: storeBefore.activeAccount.address,
+        name: storeBefore.activeAccount.name || `Cuenta ${storeBefore.activeAccount.index}`,
+        index: storeBefore.activeAccount.index,
       },
       messageType: 'eth_signTypedData_v4',
       readable: {
@@ -484,32 +510,31 @@ class TuxaProvider {
         isUnlimited: parsed.isUnlimited,
         domain: parsed.domain,
       },
-      raw: {
-        typedData: parsed.raw,
-      },
+      // ← FIX C4: raw apunta al snapshot (no al objeto original del DApp)
+      raw: { typedData: snapshot },
       risks,
       dangerous,
     });
 
+    // ← FIX C3: re-verify session AFTER approval
+    const storeAfter = this._requireSession(origin, address);
+
     const { privateKey } = deriveAccount(
-      store.mnemonicSession,
-      store.activeAccount.index
+      storeAfter.mnemonicSession,
+      storeAfter.activeAccount.index
     );
     const account = privateKeyToAccount(privateKey);
 
-    // viem requiere que `types` NO incluya EIP712Domain
-    const typedDataForSign =
-      typeof typedDataInput === 'string'
-        ? JSON.parse(typedDataInput)
-        : typedDataInput;
-    const sanitizedTypes = { ...typedDataForSign.types };
+    // ← FIX C4: sign using snapshot (NOT original typedDataInput).
+    // viem requiere que `types` NO incluya EIP712Domain.
+    const sanitizedTypes = { ...snapshot.types };
     delete sanitizedTypes.EIP712Domain;
 
     return account.signTypedData({
-      domain: typedDataForSign.domain,
+      domain: snapshot.domain,
       types: sanitizedTypes,
-      primaryType: typedDataForSign.primaryType,
-      message: typedDataForSign.message,
+      primaryType: snapshot.primaryType,
+      message: snapshot.message,
     });
   }
 
@@ -517,7 +542,9 @@ class TuxaProvider {
     const tx = Array.isArray(params) ? params[0] : null;
     if (!tx || typeof tx !== 'object')
       throw E.INVALID('Falta el objeto de transacción.');
-    const store = this._requireSession(origin, tx.from);
+
+    // Validate session at start
+    this._requireSession(origin, tx.from);
 
     if (!isAddress(tx.to))
       throw E.INVALID('Destino inválido (no se admite creación de contratos).');
@@ -546,7 +573,6 @@ class TuxaProvider {
       gasPrice,
     };
 
-    // Origin info + calldata decode + token info
     const originInfo = parseOrigin(origin);
     const decoded = decodeTxData({
       data,
@@ -555,13 +581,13 @@ class TuxaProvider {
       chainId: TUXACHAIN_CHAIN_ID,
     });
 
-    // Token info: si method es native → ETH; si es token method → lookup por tx.to
+    const storeBefore = useWalletStore.getState();
     let tokenInfo;
     if (
       decoded.method === 'native_transfer' ||
       decoded.method === 'empty_call'
     ) {
-      tokenInfo = getTokenInfo(null, store.trackedTokens);
+      tokenInfo = getTokenInfo(null, storeBefore.trackedTokens);
     } else if (
       decoded.method === 'approve' ||
       decoded.method === 'transfer' ||
@@ -570,29 +596,25 @@ class TuxaProvider {
       decoded.method === 'decreaseAllowance' ||
       decoded.method === 'permit'
     ) {
-      tokenInfo = getTokenInfo(tx.to, store.trackedTokens);
+      tokenInfo = getTokenInfo(tx.to, storeBefore.trackedTokens);
     } else {
-      tokenInfo = getTokenInfo(null, store.trackedTokens);
+      tokenInfo = getTokenInfo(null, storeBefore.trackedTokens);
     }
 
-    // Gas check (before showing modal)
     const gasCheck = await checkGasFeasibility(
-      store.activeAccount,
+      storeBefore.activeAccount,
       value,
       tx.gas,
       tx.gasPrice
     );
 
-    // Build risks array
     const risks = [...decoded.warnings];
     let dangerous = decoded.dangerous || decoded.dangerLevel === 'high';
     if (originInfo.warning) {
       risks.push(originInfo.warningMessage);
       dangerous = true;
     }
-    if (decoded.isOpaque) {
-      dangerous = true;
-    }
+    if (decoded.isOpaque) dangerous = true;
     if (!tokenInfo.verified && tokenInfo.address) {
       risks.push('Contrato de token no verificado en TuxaWallet');
     }
@@ -606,9 +628,9 @@ class TuxaProvider {
       origin,
       originInfo,
       account: {
-        address: store.activeAccount.address,
-        name: store.activeAccount.name || `Cuenta ${store.activeAccount.index}`,
-        index: store.activeAccount.index,
+        address: storeBefore.activeAccount.address,
+        name: storeBefore.activeAccount.name || `Cuenta ${storeBefore.activeAccount.index}`,
+        index: storeBefore.activeAccount.index,
       },
       to: prepared.to,
       value: value.toString(),
@@ -620,9 +642,12 @@ class TuxaProvider {
       dangerous,
     });
 
+    // ← FIX C3: re-verify session AFTER approval
+    const storeAfter = this._requireSession(origin, tx.from);
+
     const { privateKey } = deriveAccount(
-      store.mnemonicSession,
-      store.activeAccount.index
+      storeAfter.mnemonicSession,
+      storeAfter.activeAccount.index
     );
     const walletClient = createTuxaWalletClient(
       privateKeyToAccount(privateKey)
