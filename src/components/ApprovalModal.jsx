@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState, useMemo, useRef } from 'react';
 import { X, Lock, AlertTriangle } from 'lucide-react';
 import { useApprovalStore } from '../store/useApprovalStore.js';
 import { useWalletStore } from '../store/useWalletStore.js';
@@ -11,25 +11,18 @@ import ApprovalTransactionBody from './ApprovalTransactionBody.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — ApprovalModal v2 (router principal)
+ *  TUXAWALLET — ApprovalModal v3 (FIX C2: settle con id + 500ms lock)
  * ============================================================================
- *  Propósito: Modal único que renderiza el body correcto según `pending.kind`:
- *             'connect' | 'sign' | 'send'.
- *
- *  ARQUITECTURA:
- *    · Header con identicon DApp (DiceBear 'shapes' seeded desde hostname)
- *    · Body: uno de los 3 componentes (ApprovalConnectBody, ApprovalSignBody,
- *      ApprovalTransactionBody)
- *    · Password field (solo kind 'sign'|'send' + requirePasswordOnSign)
- *    · Footer: Rechazar + Confirmar/Firmar/Conectar
- *    · Timeout auto-reject (60s normal / 120s con password)
- *    · Rate limiting password: 3 intentos → 60s lockout
- *
- *  SEGURIDAD:
- *    · role="dialog" + aria-modal
- *    · safe-area-inset-bottom para mobile
- *    · Botón rojo si pending.dangerous
- *    · Origin warning visible en header
+ *  CAMBIOS v3:
+ *    - FIX C2 CRÍTICO: Todos los `settle()` ahora pasan `pending.id`. Si
+ *      durante la verificación de password entra una request B, el
+ *      `settle(true, idA)` es no-op (no aprueba B que el user nunca vio).
+ *    - NEW: `buttonsLocked` — 500ms de botones deshabilitados cuando
+ *      pending.id cambia (no en la primera aparición). Previene click-through
+ *      accidentales si el user hace doble click o si el modal swap es rápido.
+ *    - `handleApprove` captura `requestId = pending.id` antes del await.
+ *    - `timeout` pasa el `requestId` capturado al `settle(false)`.
+ *    - X button / Rechazar button pasan `pending.id`.
  * ============================================================================
  */
 
@@ -37,11 +30,10 @@ const APPROVAL_TIMEOUT_MS = 60 * 1000;
 const APPROVAL_TIMEOUT_WITH_PASSWORD_MS = 120 * 1000;
 const MAX_PASSWORD_ATTEMPTS = 3;
 const LOCKOUT_MS = 60 * 1000;
+const BUTTON_LOCK_MS = 500;
 
 /**
  * Identicon determinista para la DApp.
- * Usa DiceBear 'shapes' seeded desde hostname → mismo DApp siempre mismo
- * identicon, 0 requests externos, 0 CSP issues.
  */
 function DappIdenticon({ hostname, size = 48 }) {
   const uri = useMemo(() => {
@@ -83,10 +75,33 @@ export default function ApprovalModal() {
   const [lockoutUntil, setLockoutUntil] = useState(0);
   const [timeLeft, setTimeLeft] = useState(0);
 
+  // ← NEW C2: buttons lock 500ms when pending.id changes
+  const [buttonsLocked, setButtonsLocked] = useState(false);
+  const prevPendingIdRef = useRef(null);
+
   // Reset password en cada nueva request
   useEffect(() => {
     setPassword('');
     setPasswordError('');
+  }, [pending?.id]);
+
+  // ← NEW C2: lock buttons 500ms when pending.id CHANGES (not first appear)
+  useEffect(() => {
+    if (!pending) {
+      prevPendingIdRef.current = null;
+      setButtonsLocked(false);
+      return;
+    }
+    if (
+      prevPendingIdRef.current !== null &&
+      prevPendingIdRef.current !== pending.id
+    ) {
+      setButtonsLocked(true);
+      const timer = setTimeout(() => setButtonsLocked(false), BUTTON_LOCK_MS);
+      prevPendingIdRef.current = pending.id;
+      return () => clearTimeout(timer);
+    }
+    prevPendingIdRef.current = pending.id;
   }, [pending?.id]);
 
   // Countdown del lockout
@@ -113,15 +128,16 @@ export default function ApprovalModal() {
       (pending.kind === 'sign' || pending.kind === 'send')
   );
 
-  // Auto-reject timeout
+  // Auto-reject timeout (capture pending.id al start)
   useEffect(() => {
     if (!pending) return;
+    const requestId = pending.id;
     const timeoutMs = requiresPassword
       ? APPROVAL_TIMEOUT_WITH_PASSWORD_MS
       : APPROVAL_TIMEOUT_MS;
-    const timeout = setTimeout(() => settle(false), timeoutMs);
+    const timeout = setTimeout(() => settle(false, requestId), timeoutMs);
     return () => clearTimeout(timeout);
-  }, [pending, settle, requiresPassword]);
+  }, [pending?.id, settle, requiresPassword]);
 
   if (!pending) return null;
 
@@ -145,7 +161,10 @@ export default function ApprovalModal() {
         : 'Solicitud de transacción';
 
   const handleApprove = async () => {
-    if (isLockedOut) return;
+    if (isLockedOut || buttonsLocked) return;
+
+    // ← FIX C2: capture requestId al inicio (antes de await)
+    const requestId = pending.id;
 
     if (requiresPassword) {
       if (!password) {
@@ -160,7 +179,9 @@ export default function ApprovalModal() {
         setPasswordError('');
         setFailedAttempts(0);
         setLockoutUntil(0);
-        settle(true);
+        // ← FIX C2: settle con requestId capturado. Si pending cambió
+        // durante await → no-op (no aprueba la request B).
+        settle(true, requestId);
       } catch {
         const newAttempts = failedAttempts + 1;
         setFailedAttempts(newAttempts);
@@ -178,10 +199,11 @@ export default function ApprovalModal() {
         setIsVerifying(false);
       }
     } else {
-      settle(true);
+      // ← FIX C2: settle con requestId
+      settle(true, requestId);
     }
   };
-
+  
   return (
     <div
       className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-end md:items-center justify-center z-[60] p-0 md:p-4"
@@ -196,8 +218,8 @@ export default function ApprovalModal() {
         {/* HEADER */}
         <div className="relative px-5 pt-6 pb-3 flex flex-col items-center border-b border-white/5">
           <button
-            onClick={() => settle(false)}
-            disabled={isVerifying}
+            onClick={() => settle(false, pending.id)}
+            disabled={isVerifying || buttonsLocked}
             className="absolute top-3 right-3 p-1.5 bg-gray-800 rounded-full text-gray-400 hover:text-white transition-colors disabled:opacity-50"
             aria-label="Rechazar"
           >
@@ -255,6 +277,7 @@ export default function ApprovalModal() {
                     e.key === 'Enter' &&
                     !isVerifying &&
                     !isLockedOut &&
+                    !buttonsLocked &&
                     password
                   ) {
                     handleApprove();
@@ -263,7 +286,7 @@ export default function ApprovalModal() {
                 placeholder={
                   isLockedOut ? `Bloqueado (${timeLeft}s)` : 'Contraseña maestra'
                 }
-                disabled={isLockedOut || isVerifying}
+                disabled={isLockedOut || isVerifying || buttonsLocked}
                 autoFocus
                 className="w-full bg-gray-950 border border-yellow-500/30 rounded-xl p-3 text-sm focus:ring-1 focus:ring-yellow-500 outline-none disabled:opacity-50"
               />
@@ -277,8 +300,8 @@ export default function ApprovalModal() {
         {/* FOOTER — botones */}
         <div className="px-5 pt-3 pb-3 border-t border-white/5 flex space-x-2">
           <button
-            onClick={() => settle(false)}
-            disabled={isVerifying}
+            onClick={() => settle(false, pending.id)}
+            disabled={isVerifying || buttonsLocked}
             className="flex-1 bg-gray-800 hover:bg-gray-700 text-white py-3 rounded-xl text-sm font-bold transition-colors disabled:opacity-50"
           >
             Rechazar
@@ -286,7 +309,9 @@ export default function ApprovalModal() {
           <button
             onClick={handleApprove}
             disabled={
-              (requiresPassword && (!password || isLockedOut)) || isVerifying
+              (requiresPassword && (!password || isLockedOut)) ||
+              isVerifying ||
+              buttonsLocked
             }
             className={`flex-1 text-white py-3 rounded-xl text-sm font-bold transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
               isDangerous
