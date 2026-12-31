@@ -1,17 +1,33 @@
 import { useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import AccountAvatar from './AccountAvatar.jsx';
+import { TUXACHAIN_CHAIN_ID } from '../services/tuxachain.config.js';
 
 /**
- * Body del modal de aprobación para `kind: 'sign'`.
- * - personal_sign → muestra mensaje (o binario)
- * - eth_signTypedData_v4 → tabs Legible / RAW
+ * ============================================================================
+ *  TUXAWALLET — ApprovalSignBody (v2 — M8: Permit2 + spender + red)
+ * ============================================================================
+ *  CAMBIOS v2 (M8 — Permit2 + chainId validation, Opción A estricta):
+ *    - NUEVO: display de `Chain` (transparencia de red).
+ *    - NUEVO: display de `Spender` para Permit clásico (EIP-2612). Antes:
+ *      solo Valor Permit → user no veía a quién autorizaba.
+ *    - NUEVO: bloque completo Permit2 — Spender + detalles por token
+ *      (dirección, amount, Ilimitado con rojo, expiración) + SigDeadline.
+ *    - CAMBIO: footer "no mueve fondos" → condicional. Para permits, dice
+ *      "Autoriza acceso a tus fondos" (no engañar al user).
+ *
+ *  CAMBIOS v1: tabs Legible/RAW + personal_sign binary handling.
+ * ============================================================================
  */
+
 export default function ApprovalSignBody({ pending }) {
   const { account, messageType, readable, raw, risks = [] } = pending;
   const [tab, setTab] = useState('legible');
 
   const isTypedData = messageType === 'eth_signTypedData_v4';
+  const hasPermit2 = Boolean(readable.permit2);
+  const hasPermitClassic = Boolean(readable.permitValue || readable.permitSpender);
+  const isPermitType = hasPermit2 || hasPermitClassic;
 
   return (
     <>
@@ -56,6 +72,17 @@ export default function ApprovalSignBody({ pending }) {
             <span className="text-gray-500">Acción</span>
             <span className="text-right font-medium text-white">{readable.action}</span>
           </div>
+          {/* ← NUEVO M8: transparencia de red */}
+          {readable.domain?.chainId && (
+            <div className="flex justify-between items-start">
+              <span className="text-gray-500">Red</span>
+              <span className="text-right text-gray-300">
+                {readable.domain.chainId === TUXACHAIN_CHAIN_ID
+                  ? 'Tuxachain'
+                  : `Chain ${readable.domain.chainId}`}
+              </span>
+            </div>
+          )}
           {readable.message && (
             <div className="flex justify-between items-start">
               <span className="text-gray-500">Mensaje</span>
@@ -87,18 +114,126 @@ export default function ApprovalSignBody({ pending }) {
               </span>
             </div>
           )}
-          {readable.permitValue && (
-            <div className="flex justify-between items-start">
-              <span className="text-gray-500">Valor Permit</span>
-              <span
-                className={`text-right font-mono break-all ${
-                  readable.isUnlimited ? 'text-red-400 font-bold' : 'text-gray-300'
-                }`}
-              >
-                {readable.isUnlimited
-                  ? 'Ilimitado (maxUint256)'
-                  : readable.permitValue}
-              </span>
+
+          {/* ← NUEVO M8: bloque Permit clásico (EIP-2612) con spender + token */}
+          {hasPermitClassic && !hasPermit2 && (
+            <>
+              {readable.domain?.verifyingContract && (
+                <div className="flex justify-between items-start">
+                  <span className="text-gray-500">Token</span>
+                  <span className="font-mono text-[10px] text-gray-300 break-all max-w-[60%] text-right">
+                    {readable.domain.verifyingContract}
+                  </span>
+                </div>
+              )}
+              {readable.permitSpender && (
+                <div className="flex justify-between items-start">
+                  <span className="text-gray-500">Spender</span>
+                  <span className="font-mono text-[10px] text-gray-300 break-all max-w-[60%] text-right">
+                    {readable.permitSpender}
+                  </span>
+                </div>
+              )}
+              {readable.permitValue && (
+                <div className="flex justify-between items-start">
+                  <span className="text-gray-500">Valor Permit</span>
+                  <span
+                    className={`text-right font-mono break-all ${
+                      readable.isUnlimited ? 'text-red-400 font-bold' : 'text-gray-300'
+                    }`}
+                  >
+                    {readable.isUnlimited
+                      ? 'Ilimitado (maxUint256)'
+                      : readable.permitValue}
+                  </span>
+                </div>
+              )}
+            </>
+          )}
+
+          {/* ← NUEVO M8: bloque completo Permit2 */}
+          {hasPermit2 && (
+            <div className="border-t border-white/5 pt-2 mt-2 space-y-2">
+              <div className="flex items-center space-x-1.5 text-red-400 font-bold">
+                <AlertTriangle size={12} />
+                <span>Autorización Permit2</span>
+              </div>
+
+              {readable.permit2.spender && (
+                <div className="flex justify-between items-start">
+                  <span className="text-gray-500">Spender</span>
+                  <span className="font-mono text-[10px] text-gray-300 break-all max-w-[60%] text-right">
+                    {readable.permit2.spender}
+                  </span>
+                </div>
+              )}
+
+              {readable.permit2.details.length > 0 && (
+                <div className="space-y-1">
+                  <p className="text-gray-500 text-[10px] uppercase">
+                    {readable.permit2.isBatch
+                      ? `Tokens autorizados (${readable.permit2.details.length})`
+                      : 'Token autorizado'}
+                  </p>
+                  {readable.permit2.details.map((d, i) => (
+                    <div
+                      key={i}
+                      className="bg-gray-900/60 rounded-lg p-2 space-y-1"
+                    >
+                      {d.token && (
+                        <div className="flex justify-between items-start">
+                          <span className="text-gray-500 text-[10px]">Dirección</span>
+                          <span className="font-mono text-[10px] text-gray-300 break-all max-w-[65%] text-right">
+                            {d.token}
+                          </span>
+                        </div>
+                      )}
+                      <div className="flex justify-between items-start">
+                        <span className="text-gray-500 text-[10px]">Cantidad</span>
+                        <span
+                          className={`font-mono text-right ${
+                            d.isUnlimited
+                              ? 'text-red-400 font-bold'
+                              : 'text-gray-300'
+                          }`}
+                        >
+                          {d.isUnlimited ? 'Ilimitado (maxUint256)' : d.amount || '--'}
+                        </span>
+                      </div>
+                      {d.expiration && (
+                        <div className="flex justify-between items-start">
+                          <span className="text-gray-500 text-[10px]">Expira</span>
+                          <span className="text-gray-300 text-[10px]">
+                            {new Date(d.expiration.iso).toLocaleString('es-ES', {
+                              day: 'numeric',
+                              month: 'short',
+                              year: 'numeric',
+                            })}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {readable.permit2.sigDeadline && (
+                <div className="flex justify-between items-start">
+                  <span className="text-gray-500">Firma expira</span>
+                  <span className="text-gray-300">
+                    {new Date(readable.permit2.sigDeadline.iso).toLocaleString(
+                      'es-ES',
+                      {
+                        day: 'numeric',
+                        month: 'short',
+                        year: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      }
+                    )}
+                  </span>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -142,9 +277,11 @@ export default function ApprovalSignBody({ pending }) {
         </div>
       )}
 
-      {/* Info footer */}
+      {/* ← CAMBIO M8: footer condicional — no engañar en permits */}
       <div className="bg-gray-950/50 border border-white/5 rounded-xl p-2.5 text-[11px] text-gray-500 text-center">
-        Esta acción no cuesta gas ni mueve fondos.
+        {isPermitType
+          ? '⚠️ Autoriza acceso a tus fondos vía firma. No mueve tokens ahora, pero permite a la DApp disponer de ellos.'
+          : 'Esta acción no cuesta gas ni mueve fondos.'}
       </div>
     </>
   );
