@@ -19,15 +19,22 @@ import TxIcon from '../../components/TxIcon.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — TokenDetail (v3 — formatFiat + fiatCurrency en stats/chart)
+ *  TUXAWALLET — TokenDetail (v4 — M3: stats/chart por address)
  * ============================================================================
- *  CAMBIOS v3 (Fase 1 fiat fix):
- *    - `fetchTokenStats(tokenSymbol, fiatCurrency)` y
- *      `fetchTokenChart(tokenSymbol, fiatCurrency)` ahora reciben fiat.
- *    - `formatUsd` → `formatFiat(..., fiatCurrency)` en todas las cifras.
- *    - `formatFiatCompact` para volumen y market cap (K/M/B en fiat correcta).
- *    - `useEffect` de stats/chart re-ejecuta al cambiar `fiatCurrency` (dep).
- *    - `fiatCurrency` leído del store.
+ *  Archivo:   src/pages/TokenDetail/index.jsx
+ *
+ *  CAMBIOS v4 (M3 — precios por address, Opción A estricta):
+ *    - CRÍTICO: fetchTokenStats(tokenInfo.symbol, ...) y
+ *      fetchTokenChart(tokenInfo.symbol, ...) → ahora reciben address
+ *      directo. Motivo: mismo bug de colisión de symbol que ya arreglamos
+ *      en fetchTokenPrices. Un token spoofed (symbol: USDC, address random)
+ *      mostraba chart + stats del USDC legítimo.
+ *    - Dep array del useEffect: quita tokenInfo.symbol, mantiene address.
+ *    - Guard: quita !tokenInfo.symbol — ya no es necesario porque fetch
+ *      por address hace su propio lookup en TOKEN_MAP (spoofed → undefined
+ *      → null → UI --).
+ *
+ *  CAMBIOS v3: formatFiat + fiatCurrency en stats/chart.
  * ============================================================================
  */
 
@@ -83,7 +90,6 @@ function TokenDetailContent() {
   const [searchParams] = useSearchParams();
   const address = searchParams.get('address');
 
-  // ← CAMBIO v3: agregar fiatCurrency
   const {
     activeAccount,
     trackedTokens,
@@ -128,9 +134,12 @@ function TokenDetailContent() {
     address === 'native' ? entry?.native : entry?.tokens?.[address?.toLowerCase()];
   const balanceFormatted = formatTokenAmount(currentItem?.value, tokenInfo.decimals);
 
-  // ← CAMBIO v3: pasar fiatCurrency a fetchers + dep
+  // ← CAMBIO M3: fetch por address (antes por symbol).
+  //   - Guardo solo `address` como dep (antes también `tokenInfo.symbol`).
+  //   - Quito guard `!tokenInfo.symbol` — fetch por address resuelve por
+  //     TOKEN_MAP; spoofed → null → UI `--`.
   useEffect(() => {
-    if (!address || !tokenInfo.symbol || activeTab !== 'Estadística') return;
+    if (!address || activeTab !== 'Estadística') return;
 
     let cancelled = false;
 
@@ -140,10 +149,11 @@ function TokenDetailContent() {
       setApiError(false);
 
       try {
-        const statsRes = await fetchTokenStats(tokenInfo.symbol, fiatCurrency);
+        // ← CAMBIO M3: address como primer arg (antes tokenInfo.symbol)
+        const statsRes = await fetchTokenStats(address, fiatCurrency);
         if (!cancelled) setStats(statsRes);
 
-        const chartRes = await fetchTokenChart(tokenInfo.symbol, fiatCurrency);
+        const chartRes = await fetchTokenChart(address, fiatCurrency);
         if (!cancelled) setChartData(chartRes || []);
       } catch (e) {
         if (!cancelled) setApiError(true);
@@ -157,7 +167,7 @@ function TokenDetailContent() {
 
     loadData();
     return () => { cancelled = true; };
-  }, [tokenInfo.symbol, address, activeTab, retryCount, fiatCurrency]);
+  }, [address, activeTab, retryCount, fiatCurrency]);
 
   const handleRetryChart = () => {
     setRetryCount((prev) => prev + 1);
@@ -196,7 +206,7 @@ function TokenDetailContent() {
   if (!address) {
     return <Navigate to="/dashboard" replace />;
   }
-  
+
   return (
     <div className="max-w-md mx-auto min-h-screen bg-gray-950 text-white flex flex-col relative pb-24">
       <header className="p-4 flex items-center justify-between bg-gray-950 z-10 sticky top-0 border-b border-white/5">
@@ -232,7 +242,6 @@ function TokenDetailContent() {
         <div className="px-4 py-6">
           <div className="flex justify-between items-start mb-4">
             <div>
-              {/* ← CAMBIO v3: formatFiat con fiatCurrency */}
               <p className="text-3xl font-bold">
                 {stats ? formatFiat(stats.price, fiatCurrency) : '--'}
               </p>
@@ -262,8 +271,7 @@ function TokenDetailContent() {
             />
           )}
         </div>
-
-        <div className="flex px-4 border-b border-white/10 mb-4">
+                <div className="flex px-4 border-b border-white/10 mb-4">
           {TABS.map((tab) => (
             <button
               key={tab}
@@ -302,21 +310,18 @@ function TokenDetailContent() {
                 <div className="grid grid-cols-2 gap-4">
                   <div className="bg-gray-900 p-3 rounded-xl border border-white/5">
                     <p className="text-xs text-gray-500 mb-1">Rango 24h (Mín/Máx)</p>
-                    {/* ← CAMBIO v3: formatFiat con fiatCurrency */}
                     <p className="text-sm font-bold text-white">
                       {formatFiat(stats.low24h, fiatCurrency)} / {formatFiat(stats.high24h, fiatCurrency)}
                     </p>
                   </div>
                   <div className="bg-gray-900 p-3 rounded-xl border border-white/5">
                     <p className="text-xs text-gray-500 mb-1">Volumen Global 24h</p>
-                    {/* ← CAMBIO v3: formatFiatCompact */}
                     <p className="text-sm font-bold text-white">
                       {formatFiatCompact(stats.volume, fiatCurrency)}
                     </p>
                   </div>
                   <div className="bg-gray-900 p-3 rounded-xl border border-white/5">
                     <p className="text-xs text-gray-500 mb-1">Capitalización</p>
-                    {/* ← CAMBIO v3: formatFiatCompact */}
                     <p className="text-sm font-bold text-white">
                       {formatFiatCompact(stats.marketCap, fiatCurrency)}
                     </p>
