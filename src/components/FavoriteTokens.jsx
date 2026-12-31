@@ -9,16 +9,16 @@ import { useState, useEffect, useMemo } from 'react';
 
 /**
  * ============================================================================
- *  TUXAWALLET — FavoriteTokens (v2 — formatFiat + price formatting)
+ *  TUXAWALLET — FavoriteTokens (v3 — M3: price por address)
  * ============================================================================
- *  CAMBIOS v2 (Fase 1 fiat fix):
- *    - `formatUsd(fiatBalance)` → `formatFiat(fiatBalance, fiatCurrency)`.
- *    - Price display: reemplazado `$${priceData.price.toLocaleString()}`
- *      (hardcoded $) por helper local `formatPrice()` con Intl.NumberFormat
- *      y la fiat correcta.
- *    - `formatPrice` usa `maximumFractionDigits: 6` (preserva precisión para
- *      tokens pequeños como AURORA $0.026 → "0,026 US$").
- *    - `fiatCurrency` ya estaba en el destructuring del store.
+ *  CAMBIOS v3 (M3 — precios por address, Opción A estricta):
+ *    - CRÍTICO: `prices[token.symbol]` → `prices[token.address.toLowerCase()]`.
+ *      Motivo: mismo bug de colisión de symbol que Assets/Dashboard/Send/
+ *      TokenDetail. Sin este fix, tras M3 el widget de favoritos mostraría
+ *      `--` en precio para todos los tokens (silent failure — no rompe el
+ *      build, pero degrada UX).
+ *
+ *  CAMBIOS v2 (Fase 1 fiat fix): formatFiat + formatPrice con fiat correcta.
  * ============================================================================
  */
 
@@ -79,7 +79,8 @@ export default function FavoriteTokens() {
           const item = isNative ? entry?.native : entry?.tokens?.[token.address.toLowerCase()];
           const value = item?.value ?? null;
 
-          const priceData = prices[token.symbol];
+          // ← CAMBIO M3: lookup por address (antes `prices[token.symbol]`)
+          const priceData = prices[token.address.toLowerCase()];
           const isTracked =
             priceData && typeof priceData.price === 'number' && priceData.price > 0;
 
