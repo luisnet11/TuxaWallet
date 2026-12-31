@@ -1,16 +1,23 @@
 /**
  * ============================================================================
- *  TUXAWALLET — Token Service (v4 — stats/chart respetan fiat)
+ *  TUXAWALLET — Token Service (v5 — M3: precios por address)
  * ============================================================================
  *  Archivo:   src/services/token.service.js
  *
- *  CAMBIOS v4 (Fase 1 fiat fix):
- *    - `fetchTokenStats` y `fetchTokenChart` ahora aceptan fiatCurrency
- *      (default 'usd') y lo usan en la URL de CoinGecko.
- *    - Antes: hardcodeado `vs_currency=usd` → el TokenDetail siempre mostraba
- *      precios en USD aunque el user cambiara a EUR.
- *    - Cache keys ahora incluyen fiat (`${coingeckoId}_${fiat}`).
+ *  CAMBIOS v5 (M3 — precios por address, Opción A estricta):
+ *    - CRÍTICO: `fetchTokenPrices` ahora devuelve el map keyed por ADDRESS
+ *      (`.toLowerCase()`), NO por symbol. Motivo: dos tokens con mismo
+ *      symbol (ej. USDC legítimo + USDC spoofed) colisionaban en el mismo
+ *      bucket → el spoofed heredaba el precio del legítimo → usuario veía
+ *      $1.00/unidad para un token falso. Fix de seguridad.
+ *    - CRÍTICO: `fetchTokenStats` y `fetchTokenChart` ahora reciben ADDRESS
+ *      como primer parámetro (antes recibían symbol y hacían
+ *      `Object.values(TOKEN_MAP).find(t => t.symbol === X)`). Mismo bug:
+ *      TokenDetail de un token spoofed mostraba chart/stats del legítimo.
+ *    - Cache disk bump `_v1` → `_v2` para invalidar cache viejo (symbol-
+ *      keyed) que podría filtrar precios falsos al arrancar offline.
  *
+ *  CAMBIOS v4 (Fase 1 fiat fix): stats/chart respetan fiatCurrency.
  *  CAMBIOS v3: disk cache de precios (offline).
  *  CAMBIOS v2: ensureRegistry() antes de leer TOKEN_MAP.
  * ============================================================================
@@ -27,8 +34,12 @@ const MAX_RETRIES = 2;
 const PRICE_DISK_PREFIX = 'tuxa_price_cache_';
 const PRICE_DISK_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
+// ← CAMBIO M3: bump `_v1` → `_v2`. Invalida cache disk viejo (symbol-keyed).
+// El cache nuevo es address-keyed. Si dejáramos `_v1`, un usuario offline
+// con cache viejo cargaría precios con shape symbol → consumers nuevos
+// (address-keyed) no encontrarían precio → falsos `--` al arrancar offline.
 function getPriceDiskKey(fiat) {
-  return `${PRICE_DISK_PREFIX}${fiat}_v1`;
+  return `${PRICE_DISK_PREFIX}${fiat}_v2`;
 }
 
 function loadPricesFromDisk(fiat) {
@@ -85,6 +96,21 @@ async function fetchWithRetry(url, retries = MAX_RETRIES) {
   throw new Error('Reintentos agotados');
 }
 
+/**
+ * ← CAMBIO M3 CRÍTICO: map devuelto keyed por ADDRESS (`.toLowerCase()`),
+ * NO por symbol.
+ *
+ * Contrato nuevo:
+ *   input:  ['native', '0x8bec4...', '0x368ebb...', ...]
+ *   output: {
+ *     'native':        { price, change24h },
+ *     '0x8bec4...':    { price, change24h },
+ *     '0x368ebb...':   { price, change24h },
+ *   }
+ *
+ * Tokens NO registrados en TOKEN_MAP (spoofed, community sin coingeckoId)
+ * → NO tienen entrada → consumer hace `?? null` → UI muestra `--`.
+ */
 export async function fetchTokenPrices(tokenIdentifiers, fiatCurrency = 'usd') {
   await ensureRegistry();
 
@@ -123,7 +149,8 @@ export async function fetchTokenPrices(tokenIdentifiers, fiatCurrency = 'usd') {
     tokenIdentifiers.forEach((addr) => {
       const info = TOKEN_MAP[addr.toLowerCase()] || TOKEN_MAP[addr];
       if (info && rawData[info.coingeckoId]?.[targetFiat]) {
-        formatted[info.symbol] = {
+        // ← CAMBIO M3: key por address (antes: `formatted[info.symbol]`)
+        formatted[addr.toLowerCase()] = {
           price: rawData[info.coingeckoId][targetFiat],
           change24h: rawData[info.coingeckoId][`${targetFiat}_24h_change`] || 0,
         };
@@ -146,14 +173,18 @@ export async function fetchTokenPrices(tokenIdentifiers, fiatCurrency = 'usd') {
 }
 
 /**
- * ← CAMBIO v4: acepta fiatCurrency (antes hardcoded usd)
+ * ← CAMBIO M3 CRÍTICO: recibe ADDRESS (antes recibía symbol y hacía
+ * `Object.values(TOKEN_MAP).find(t => t.symbol === X)` — mismo bug de
+ * colisión de symbol).
+ *
+ * Uso: `fetchTokenStats('0x368ebb46...', 'usd')` o `fetchTokenStats('native', 'usd')`
  */
-export async function fetchTokenStats(tokenSymbol, fiatCurrency = 'usd') {
+export async function fetchTokenStats(tokenAddress, fiatCurrency = 'usd') {
   await ensureRegistry();
 
-  const tokenInfo = Object.values(TOKEN_MAP).find(
-    (t) => t.symbol === tokenSymbol
-  );
+  // ← CAMBIO M3: lookup por address directo. Si es spoofed/community sin
+  // coingeckoId → undefined → return null (UI muestra `--`, no precio real).
+  const tokenInfo = TOKEN_MAP[tokenAddress.toLowerCase()];
   if (!tokenInfo?.coingeckoId) return null;
 
   const targetFiat = (fiatCurrency || 'usd').toLowerCase();
@@ -193,14 +224,15 @@ export async function fetchTokenStats(tokenSymbol, fiatCurrency = 'usd') {
 }
 
 /**
- * ← CAMBIO v4: acepta fiatCurrency
+ * ← CAMBIO M3 CRÍTICO: recibe ADDRESS (mismo fix que fetchTokenStats)
+ *
+ * Uso: `fetchTokenChart('0x368ebb46...', 'usd')` o `fetchTokenChart('native', 'usd')`
  */
-export async function fetchTokenChart(tokenSymbol, fiatCurrency = 'usd') {
+export async function fetchTokenChart(tokenAddress, fiatCurrency = 'usd') {
   await ensureRegistry();
 
-  const tokenInfo = Object.values(TOKEN_MAP).find(
-    (t) => t.symbol === tokenSymbol
-  );
+  // ← CAMBIO M3: lookup por address directo
+  const tokenInfo = TOKEN_MAP[tokenAddress.toLowerCase()];
   if (!tokenInfo?.coingeckoId) return null;
 
   const targetFiat = (fiatCurrency || 'usd').toLowerCase();
@@ -230,7 +262,7 @@ export async function fetchTokenChart(tokenSymbol, fiatCurrency = 'usd') {
     cache.charts[cacheKey] = { data: result, timestamp: now };
     return result;
   } catch (error) {
-    console.warn(`[TuxaWallet] Chart error (${tokenSymbol}):`, error.message);
+    console.warn(`[TuxaWallet] Chart error (${tokenAddress}):`, error.message);
     return cache.charts[cacheKey]?.data || [];
   }
 }
