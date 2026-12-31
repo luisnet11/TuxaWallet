@@ -1,45 +1,37 @@
 /**
  * ============================================================================
- *  TUXAWALLET — EIP-712 Parser Service (NUEVO)
+ *  TUXAWALLET — EIP-712 Parser Service (v2 — M8: Permit2 + spender)
  * ============================================================================
- *  Propósito: Parsear `typedData` de `eth_signTypedData_v4` para extraer
- *             información legible (acción, mensaje, nonce, expiry, permit
- *             value ilimitado, etc.) antes de mostrar el modal de firma.
+ *  CAMBIOS v2 (M8 — Permit2 + chainId validation, Opción A estricta):
+ *    - NUEVO: detección de Permit2 (Uniswap): PermitSingle, PermitBatch,
+ *      PermitTransferFrom, PermitBatchTransferFrom, PermitWitnessTransferFrom.
+ *      Antes: primaryType desconocido → action = 'PermitSingle' (no legible),
+ *      dangerous = false (botón NO rojo), sin detección de unlimited.
+ *    - NUEVO: `extractEip2612Permit` y `extractPermit2` como funciones
+ *      separadas. Retornan `permitValue`, `permitSpender`, `isUnlimited`,
+ *      `permit2: { isBatch, spender, sigDeadline, details[] }`.
+ *    - NUEVO: advertencia cuando falta `chainId` en domain. El provider
+ *      rechazará (fix M8 en walletProvider), pero esta advertencia es
+ *      defensa en profundidad (por si el parser se usa en otro flujo).
+ *    - CAMBIO: normalización de chainId. Antes: `Number(domain.chainId)`
+ *      podía devolver NaN. Ahora: si no es número finito → null.
  *
- *  EIP-712 (Typed Structured Data Hashing and Signing):
- *    Estructura estándar:
- *      {
- *        types: { Mail: [...], Person: [...] },
- *        primaryType: 'Mail',
- *        domain: { name, version, chainId, verifyingContract },
- *        message: { from, to, contents, ... }
- *      }
- *
- *  HEURÍSTICAS DE DETECCIÓN:
- *    - Permit (EIP-2612)     → autoriza gasto vía firma (sin gas)
- *    - Order (Seaport/0x)    → orden de venta/intercambio
- *    - Login/Authentication  → firma de auth (SIWE, etc.)
- *    - Mail                  → mensaje genérico
- *
- *  CAMPOS EXTRAÍDOS:
- *    · action      — acción legible ("Iniciar sesión", "Autorizar gasto", etc.)
- *    · message     — texto del mensaje si existe (contents/text/statement/message)
- *    · nonce       — nonce/salt del mensaje
- *    · deadline    — timestamp de expiry (ISO string para display)
- *    · chainId     — del domain (debe coincidir con Tuxachain)
- *    · isUnlimited — true si Permit con maxUint256
- *    · warnings    — array de advertencias de seguridad
- *    · dangerous   — high risk flag
- *    · raw         — payload original para pestaña RAW
- *
- *  COMPATIBILIDAD:
- *    Acepta `typedData` como string JSON (formato que envían DApps vía
- *    eth_signTypedData_v4 params[1]) o como objeto ya parseado.
+ *  CAMBIOS v1 (inicial):
+ *    - Detección de Permit (EIP-2612), Order, Mail, Login, Authentication, Identity.
+ *    - `isUnlimited` con MAX_UINT256 || UNLIMITED_THRESHOLD (10^30).
  * ============================================================================
  */
 
 const MAX_UINT256 = 2n ** 256n - 1n;
 const UNLIMITED_THRESHOLD = 10n ** 30n;
+
+const PERMIT2_TYPES = [
+  'PermitSingle',
+  'PermitBatch',
+  'PermitTransferFrom',
+  'PermitBatchTransferFrom',
+  'PermitWitnessTransferFrom',
+];
 
 // Tipos conocidos → acción legible + metadata de riesgo
 const KNOWN_PRIMARY_TYPES = {
@@ -47,6 +39,32 @@ const KNOWN_PRIMARY_TYPES = {
     action: 'Autorizar gasto (Permit EIP-2612)',
     dangerous: true,
     description: 'Autoriza a una DApp a gastar tokens vía firma (sin gas)',
+  },
+  // ← NUEVO M8: Permit2 (Uniswap)
+  PermitSingle: {
+    action: 'Autorizar gasto (Permit2 single)',
+    dangerous: true,
+    description: 'Autoriza a una DApp a gastar tokens vía Permit2 (sin gas)',
+  },
+  PermitBatch: {
+    action: 'Autorizar gasto múltiple (Permit2 batch)',
+    dangerous: true,
+    description: 'Autoriza a una DApp a gastar múltiples tokens vía Permit2',
+  },
+  PermitTransferFrom: {
+    action: 'Transferencia con firma (Permit2)',
+    dangerous: true,
+    description: 'Autoriza una transferencia específica vía Permit2',
+  },
+  PermitBatchTransferFrom: {
+    action: 'Transferencia múltiple con firma (Permit2)',
+    dangerous: true,
+    description: 'Autoriza múltiples transferencias vía Permit2',
+  },
+  PermitWitnessTransferFrom: {
+    action: 'Transferencia con firma + testigo (Permit2)',
+    dangerous: true,
+    description: 'Autoriza transferencia con datos de testigo vía Permit2',
   },
   Order: {
     action: 'Orden de intercambio',
@@ -86,17 +104,13 @@ function safeJsonParse(input) {
 
 function formatDeadline(value) {
   if (value === null || value === undefined) return null;
-  // Puede ser timestamp Unix segundos (deadline estándar) o milisegundos
   let ts = null;
   try {
     const n = Number(value);
     if (!Number.isFinite(n) || n <= 0) return null;
-    // Si es menor a 10^10, probablemente es segundos (epoch segundos)
-    // Si es mayor, probablemente ya está en ms
     ts = n < 10000000000 ? n * 1000 : n;
     const date = new Date(ts);
     if (isNaN(date.getTime())) return null;
-    // Si es muy antiguo (< 2020) o muy futuro (> 2100) → sospechoso
     const year = date.getFullYear();
     if (year < 2020 || year > 2100) return null;
     return {
@@ -107,6 +121,155 @@ function formatDeadline(value) {
   } catch {
     return null;
   }
+}
+
+/**
+ * ← NUEVO M8: parsea chainId de domain.
+ * Retorna number finito o null. NaN / undefined / null / strings no parseables → null.
+ * Necesario porque el provider exige chainId numérico (rechaza null).
+ */
+function parseChainId(domain) {
+  const raw = domain?.chainId;
+  if (raw === undefined || raw === null) return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * ← NUEVO M8: extrae datos de Permit clásico (EIP-2612).
+ * Retorna { permitValue, permitSpender, isUnlimited, dangerous, warnings[] }.
+ */
+function extractEip2612Permit(message) {
+  const result = {
+    permitValue: null,
+    permitSpender: null,
+    isUnlimited: false,
+    dangerous: false,
+    warnings: [],
+  };
+
+  if (message.spender !== undefined && message.spender !== null) {
+    result.permitSpender = String(message.spender);
+  } else {
+    result.warnings.push('Permit sin spender — datos incompletos, considera rechazar');
+    result.dangerous = true;
+  }
+
+  if (message.value !== undefined && message.value !== null) {
+    result.permitValue = String(message.value);
+    try {
+      const v = BigInt(message.value);
+      if (v === MAX_UINT256 || v >= UNLIMITED_THRESHOLD) {
+        result.isUnlimited = true;
+        result.dangerous = true;
+        result.warnings.push(
+          'Permit con valor ILIMITADO (maxUint256) — la DApp podrá gastar todo tu saldo sin nueva autorización'
+        );
+      }
+    } catch {
+      // value no bigint-compatible
+    }
+    if (!result.isUnlimited) {
+      result.warnings.push(
+        'Aprobación por firma (EIP-2612) — autoriza gasto sin pagar gas'
+      );
+    }
+  } else {
+    result.warnings.push('Permit sin value — datos incompletos');
+    result.dangerous = true;
+  }
+
+  return result;
+}
+
+/**
+ * ← NUEVO M8: extrae datos de Permit2 (Uniswap).
+ * Soporta dos shapes:
+ *   Shape A (PermitSingle/PermitBatch): message = { details, spender, sigDeadline }
+ *   Shape B (PermitTransferFrom/Batch/Witness): message = { permitted, spender, nonce, deadline, [witness] }
+ *
+ * `details` / `permitted` pueden ser:
+ *   - objeto (variante Single / single transfer)
+ *   - array (variante Batch / batch transfer)
+ */
+function extractPermit2(primaryType, message) {
+  const isBatch = primaryType === 'PermitBatch' || primaryType === 'PermitBatchTransferFrom';
+
+  // Extraer array de "detalles" (single → 1 elemento)
+  let detailsArray = [];
+  if (message.details !== undefined) {
+    detailsArray = isBatch
+      ? Array.isArray(message.details) ? message.details : []
+      : message.details && typeof message.details === 'object' ? [message.details] : [];
+  } else if (message.permitted !== undefined) {
+    detailsArray = isBatch
+      ? Array.isArray(message.permitted) ? message.permitted : []
+      : message.permitted && typeof message.permitted === 'object' ? [message.permitted] : [];
+  }
+
+  const details = [];
+  let anyUnlimited = false;
+
+  for (const d of detailsArray) {
+    if (!d || typeof d !== 'object') continue;
+    const amount = d.amount !== undefined && d.amount !== null ? String(d.amount) : null;
+    let isUnlim = false;
+    if (amount) {
+      try {
+        const v = BigInt(amount);
+        if (v === MAX_UINT256 || v >= UNLIMITED_THRESHOLD) {
+          isUnlim = true;
+          anyUnlimited = true;
+        }
+      } catch {
+        // amount no bigint-compatible
+      }
+    }
+    details.push({
+      token: d.token || null,
+      amount,
+      isUnlimited: isUnlim,
+      expiration: d.expiration !== undefined ? formatDeadline(d.expiration) : null,
+      nonce: d.nonce !== undefined && d.nonce !== null ? String(d.nonce) : null,
+    });
+  }
+
+  const sigDeadline =
+    formatDeadline(message.sigDeadline) || formatDeadline(message.deadline);
+
+  const permit2 = {
+    isBatch,
+    spender: message.spender ? String(message.spender) : null,
+    sigDeadline: sigDeadline || null,
+    details,
+  };
+
+  const warnings = [];
+  let dangerous = false;
+
+  if (!permit2.spender) {
+    warnings.push('Permit2 sin spender — datos incompletos, considera rechazar');
+    dangerous = true;
+  }
+  if (details.length === 0) {
+    warnings.push('Permit2 sin detalles de tokens — datos incompletos');
+    dangerous = true;
+  }
+  if (anyUnlimited) {
+    dangerous = true;
+    warnings.push(
+      'Permit2 con valor ILIMITADO — la DApp podrá gastar todo tu saldo sin nueva autorización'
+    );
+  } else if (details.length > 0) {
+    warnings.push('Aprobación Permit2 — autoriza gasto vía firma (sin gas)');
+  }
+
+  return {
+    permit2,
+    isUnlimited: anyUnlimited,
+    dangerous,
+    warnings,
+  };
 }
 
 export function parseEip712(typedDataInput) {
@@ -128,7 +291,6 @@ export function parseEip712(typedDataInput) {
     };
   }
 
-  // Detectar tipo conocido
   const known = KNOWN_PRIMARY_TYPES[primaryType];
   const action = known?.action || primaryType;
   const description = known?.description || 'Firma de datos estructurados';
@@ -160,7 +322,6 @@ export function parseEip712(typedDataInput) {
     warnings.push('Este mensaje ya expiró — considera rechazar');
   }
 
-  // Mensaje legible (heurística — diferentes DApps usan diferentes nombres)
   const messageText =
     message.message !== undefined
       ? message.message
@@ -174,38 +335,37 @@ export function parseEip712(typedDataInput) {
               ? message.description
               : null;
 
-  // Analizar Permit (si es EIP-2612)
+  // ← NUEVO M8: parsear Permit (EIP-2612) y Permit2 con extractores dedicados
   let permitValue = null;
+  let permitSpender = null;
+  let permit2 = null;
   let isUnlimited = false;
 
-  if (primaryType === 'Permit' && message.value !== undefined) {
-    permitValue = String(message.value);
-    try {
-      const v = BigInt(message.value);
-      if (v === MAX_UINT256 || v >= UNLIMITED_THRESHOLD) {
-        isUnlimited = true;
-        dangerous = true;
-        warnings.push(
-          'Permit con valor ILIMITADO (maxUint256) — la DApp podrá gastar todo tu saldo sin nueva autorización'
-        );
-      }
-    } catch {
-      // value no bigint-compatible
-    }
-    if (!isUnlimited) {
-      warnings.push(
-        'Aprobación por firma (EIP-2612) — autoriza gasto sin pagar gas'
-      );
-    }
+  if (primaryType === 'Permit') {
+    const extracted = extractEip2612Permit(message);
+    permitValue = extracted.permitValue;
+    permitSpender = extracted.permitSpender;
+    isUnlimited = extracted.isUnlimited;
+    if (extracted.dangerous) dangerous = true;
+    warnings.push(...extracted.warnings);
   }
 
-  // Extraer chainId del domain
-  const chainId =
-    domain.chainId !== undefined
-      ? Number(domain.chainId)
-      : null;
+  if (PERMIT2_TYPES.includes(primaryType)) {
+    const extracted = extractPermit2(primaryType, message);
+    permit2 = extracted.permit2;
+    isUnlimited = isUnlimited || extracted.isUnlimited;
+    if (extracted.dangerous) dangerous = true;
+    warnings.push(...extracted.warnings);
+  }
 
-  // Extraer verifyingContract
+  // ← NUEVO M8: chainId normalizado (NaN → null)
+  const chainId = parseChainId(domain);
+  if (chainId === null) {
+    warnings.push(
+      'El typed data no incluye chainId válido — TuxaWallet rechazará esta firma por seguridad'
+    );
+  }
+
   const verifyingContract = domain.verifyingContract || null;
 
   return {
@@ -220,12 +380,14 @@ export function parseEip712(typedDataInput) {
     chainId,
     verifyingContract,
     permitValue,
+    permitSpender,
+    permit2,
     isUnlimited,
     warnings,
     domain: {
       name: domain.name || null,
       version: domain.version || null,
-      chainId: domain.chainId !== undefined ? Number(domain.chainId) : null,
+      chainId,
       verifyingContract: domain.verifyingContract || null,
     },
     raw: typedData,
