@@ -1,20 +1,17 @@
 /**
  * ============================================================================
- *  TUXAWALLET — Adaptador EIP-1193 (window.tuxachain) — v5 (C3 + C4 fixes)
+ *  TUXAWALLET — Adaptador EIP-1193 (window.tuxachain) — v6 (M8: chainId strict)
  * ============================================================================
- *  CAMBIOS v5 (Bloque 2 de auditoría Claude):
- *    - FIX C3: Firma con wallet bloqueada
- *      · _watchStore: al bloquear (isUnlocked=false) → cancel() en approvalStore
- *      · _personalSign / _signTypedData / _sendTransaction: re-verify session
- *        con _requireSession() DESPUÉS de _requestApproval. Si wallet lockeó
- *        durante modal → UNAUTHORIZED (no firma con store stale).
- *    - FIX C4: EIP-712 mutable
- *      · _signTypedData: snapshot profundo del input (structuredClone) ANTES
- *        de parsear. DApp no puede mutar el objeto entre parse y sign.
- *      · Usa snapshot para TODO: parseEip712, readable, raw, y signTypedData.
+ *  CAMBIOS v6 (M8 — Permit2 + chainId validation, Opción A estricta):
+ *    - CRÍTICO: chainId ahora OBLIGATORIO en `_signTypedData`. Antes:
+ *      `if (parsed.chainId !== null && ...)` → bypass si chainId era null
+ *      (domain.chainId undefined). Ahora: null/NaN → reject 4901 con mensaje
+ *      claro. Motivo: firma chain-agnostic es replayable en otras EVMs.
+ *    - NUEVO: pasa `permitSpender` + `permit2` a `readable` para que
+ *      ApprovalSignBody los muestre. Antes: solo `permitValue` (Permit clásico).
  *
- *  CAMBIOS v4: EIP-712 (eth_signTypedData_v4) + ApprovalModal v2 con payload
- *              estructurado (originInfo, decoded, risks, tokenInfo, gasCheck).
+ *  CAMBIOS v5 (Bloque 2 de auditoría Claude): C3 + C4 fixes (intocables)
+ *  CAMBIOS v4: EIP-712 + ApprovalModal v2
  * ============================================================================
  */
 
@@ -219,7 +216,7 @@ class TuxaProvider {
     this._emit('accountsChanged', []);
     this._notifyConnectedChange();
   }
-  
+
   /* ------------------------------ eventos ------------------------------ */
   on(event, fn) {
     if (!this._listeners.has(event)) this._listeners.set(event, new Set());
@@ -253,9 +250,6 @@ class TuxaProvider {
         this._emit('accountsChanged', []);
         this._notifyConnectedChange();
         // ← FIX C3: cancelar approval pendiente al bloquear wallet.
-        // Motivo: si el user tenía un modal abierto y auto-lock dispara,
-        // no debe poder firmar con store stale. cancel() resuelve la promesa
-        // con false → _requestApproval throws REJECTED → no se firma.
         useApprovalStore.getState().cancel();
       } else if (
         s.isUnlocked &&
@@ -353,8 +347,7 @@ class TuxaProvider {
         throw E.UNSUPPORTED(method);
     }
   }
-
-  /* ------------------------------ internos ------------------------------ */
+    /* ------------------------------ internos ------------------------------ */
   async _requestApproval(payload) {
     const ok = await useApprovalStore.getState().request(payload);
     if (!ok) throw E.REJECTED();
@@ -381,7 +374,6 @@ class TuxaProvider {
     if (!isHex(message))
       throw E.INVALID('personal_sign requiere el mensaje en hexadecimal (0x…).');
 
-    // Validate session at start (before building payload for display)
     this._requireSession(origin, address);
 
     let text = null;
@@ -404,7 +396,6 @@ class TuxaProvider {
       dangerous = true;
     }
 
-    // Snapshot account info for display
     const storeBefore = useWalletStore.getState();
     await this._requestApproval({
       kind: 'sign',
@@ -423,8 +414,6 @@ class TuxaProvider {
     });
 
     // ← FIX C3: re-verify session AFTER approval.
-    // Wallet could have locked during modal (auto-lock timeout). If locked,
-    // _requireSession throws UNAUTHORIZED (prevents signing with stale store).
     const storeAfter = this._requireSession(origin, address);
 
     const { privateKey } = deriveAccount(
@@ -439,14 +428,9 @@ class TuxaProvider {
   async _signTypedData(params, origin) {
     const [address, typedDataInput] = Array.isArray(params) ? params : [];
 
-    // Validate session at start
     this._requireSession(origin, address);
 
-    // ← FIX C4: snapshot profundo ANTES de parsear. Motivo: si DApp envió
-    // un OBJETO (no string), puede mutarlo entre parseEip712 (display) y
-    // signTypedData (firma). Firmaríamos datos que el usuario nunca vio.
-    // Snapshot garantiza que parse + display + sign usan exactamente lo
-    // mismo, aislado del objeto original del DApp.
+    // ← FIX C4: snapshot profundo ANTES de parsear
     let parsedInput;
     try {
       parsedInput =
@@ -461,19 +445,25 @@ class TuxaProvider {
     try {
       snapshot = structuredClone(parsedInput);
     } catch {
-      // structuredClone falla con funciones/símbolos/instancias no clonables.
-      // Rechazar (DApp envió algo raro → probablemente malicioso).
       throw E.INVALID('Typed data contiene valores no clonables.');
     }
 
-    // Parse & validate using snapshot (protected copy)
     const parsed = parseEip712(snapshot);
     if (!parsed.valid) {
       throw E.INVALID(parsed.error || 'Typed data inválido');
     }
 
-    // ChainId lock — critical security check
-    if (parsed.chainId !== null && parsed.chainId !== TUXACHAIN_CHAIN_ID) {
+    // ← FIX M8 CRÍTICO: chainId OBLIGATORIO. Antes: `parsed.chainId !== null &&
+    //   parsed.chainId !== TUXACHAIN_CHAIN_ID` → bypass si chainId era null
+    //   (domain.chainId undefined) → firma chain-agnostic → replayable.
+    //   Ahora: null/NaN → reject. Firma EIP-712 debe estar bound a Tuxachain.
+    if (!Number.isFinite(parsed.chainId)) {
+      throw rpcError(
+        4901,
+        'Typed data sin chainId válido en domain. TuxaWallet requiere chainId numérico en todas las firmas EIP-712 por seguridad.'
+      );
+    }
+    if (parsed.chainId !== TUXACHAIN_CHAIN_ID) {
       throw rpcError(
         4901,
         `ChainId del typed data (${parsed.chainId}) no coincide con Tuxachain (${TUXACHAIN_CHAIN_ID})`
@@ -507,16 +497,17 @@ class TuxaProvider {
         nonce: parsed.nonce,
         deadline: parsed.deadline,
         permitValue: parsed.permitValue,
+        // ← NUEVO M8: spender + Permit2 para display en ApprovalSignBody
+        permitSpender: parsed.permitSpender,
+        permit2: parsed.permit2,
         isUnlimited: parsed.isUnlimited,
         domain: parsed.domain,
       },
-      // ← FIX C4: raw apunta al snapshot (no al objeto original del DApp)
       raw: { typedData: snapshot },
       risks,
       dangerous,
     });
 
-    // ← FIX C3: re-verify session AFTER approval
     const storeAfter = this._requireSession(origin, address);
 
     const { privateKey } = deriveAccount(
@@ -525,8 +516,6 @@ class TuxaProvider {
     );
     const account = privateKeyToAccount(privateKey);
 
-    // ← FIX C4: sign using snapshot (NOT original typedDataInput).
-    // viem requiere que `types` NO incluya EIP712Domain.
     const sanitizedTypes = { ...snapshot.types };
     delete sanitizedTypes.EIP712Domain;
 
@@ -543,7 +532,6 @@ class TuxaProvider {
     if (!tx || typeof tx !== 'object')
       throw E.INVALID('Falta el objeto de transacción.');
 
-    // Validate session at start
     this._requireSession(origin, tx.from);
 
     if (!isAddress(tx.to))
@@ -642,7 +630,6 @@ class TuxaProvider {
       dangerous,
     });
 
-    // ← FIX C3: re-verify session AFTER approval
     const storeAfter = this._requireSession(origin, tx.from);
 
     const { privateKey } = deriveAccount(
