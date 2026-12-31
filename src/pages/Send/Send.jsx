@@ -15,17 +15,21 @@ import TokenIcon from '../../components/TokenIcon.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — Send (v5 — remove window.confirm redundante)
+ *  TUXAWALLET — Send (v6 — M3: price por address)
  * ============================================================================
- *  CAMBIOS v5:
- *    - REMOVIDO: window.confirm() al pulsar "Revisar Envío" con address
- *      desconocida. Motivo: el banner amarillo inline ya avisa + el
- *      ConfirmTxModal pide contraseña (que es la confirmación real).
- *      El window.confirm era redundante y visualmente feo (diálogo del sistema).
- *    - Flujo ahora: banner amarillo (visual) → ConfirmTxModal con password
- *      (confirmación real). Sin diálogo intermedio.
+ *  CAMBIOS v6 (M3 — precios por address, Opción A estricta):
+ *    - CRÍTICO: 2 lookups de precio ahora usan `selectedToken.address.toLowerCase()`
+ *      (antes `selectedToken.symbol`). Motivo: mismo bug de colisión de
+ *      symbol que Assets/Dashboard/TokenDetail. Aquí el impacto era en el
+ *      cálculo de gas (currentPrice || 1 podía ser el precio de un spoofed
+ *      real) y en el label de precio del token en la UI.
+ *    - ⚠️ NOTA DEUDA TÉCNICA (M2 residual, fuera de scope M3):
+ *      `fetchTokenPrices(tokenAddrs, 'usd')` sigue hardcodeando 'usd' en
+ *      lugar de usar `fiatCurrency` del store. NO lo toco aquí para
+ *      mantener foco en M3. Pendiente bloque 4.
  *
- *  CAMBIOS v4: catch block con status: 'error' (broadcast failure).
+ *  CAMBIOS v5: remove window.confirm redundante.
+ *  CAMBIOS v4: catch block con status: 'error'.
  * ============================================================================
  */
 
@@ -93,7 +97,8 @@ export default function Send() {
         return;
       }
 
-      const currentPrice = prices[selectedToken.symbol]?.price || 1;
+      // ← CAMBIO M3: lookup por address (antes `prices[selectedToken.symbol]`)
+      const currentPrice = prices[selectedToken.address.toLowerCase()]?.price || 1;
       const tokenAmount = isFiatMode ? parseFloat(amount) / currentPrice : parseFloat(amount);
       const gas = await estimateGasFee(selectedToken.address, recipient, tokenAmount);
       setGasEstimate(gas);
@@ -111,7 +116,8 @@ export default function Send() {
   const availableBalance = currentItem?.value
     ? Number(currentItem.value) / Math.pow(10, selectedToken.decimals)
     : 0;
-  const currentPrice = prices[selectedToken.symbol]?.price || 0;
+  // ← CAMBIO M3: lookup por address (antes `prices[selectedToken.symbol]`)
+  const currentPrice = prices[selectedToken.address.toLowerCase()]?.price || 0;
 
   const tokenAmount = !amount
     ? 0
@@ -156,12 +162,11 @@ export default function Send() {
   };
 
   // ← CAMBIO v5: sin window.confirm (redundante + feo)
-  // El banner amarillo inline + ConfirmTxModal password son suficientes
   const handleFirstSendClick = () => {
     if (!isValidAddress || tokenAmount <= 0 || isInsufficientFunds) return;
     setShowConfirmModal(true);
   };
-  
+
   const executeSend = async () => {
     setShowConfirmModal(false);
     setIsLoading(true);
