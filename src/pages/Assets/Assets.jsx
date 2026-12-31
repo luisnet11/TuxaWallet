@@ -15,14 +15,17 @@ import ConnectionBanner from '../../components/ConnectionBanner.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — Assets (v5 — formatFiat con fiatCurrency)
+ *  TUXAWALLET — Assets (v6 — M3: price por address)
  * ============================================================================
- *  CAMBIOS v5 (Fase 1 fiat fix):
- *    - `formatUsd(usd)` → `formatFiat(usd, fiatCurrency)` para respetar la
- *      moneda fiat seleccionada por el usuario.
- *    - `fiatCurrency` ya estaba destructured del store (no requirió cambio
- *      adicional en la lógica de prices: `fetchTokenPrices` ya recibe fiat).
+ *  CAMBIOS v6 (M3 — precios por address, Opción A estricta):
+ *    - CRÍTICO: `prices[token.symbol]?.price || 0` → `prices[token.address.toLowerCase()]?.price ?? null`.
+ *      Motivo: dos tokens con mismo symbol colisionaban → spoofed heredaba
+ *      precio real. Ahora spoofed → `undefined` → `?? null` → `usd = null`
+ *      → render `--`. Fix de seguridad.
+ *    - `?? null` en vez de `|| 0` para que un token sin precio muestre `--`
+ *      (honesto) en vez de `$0.00` (engañoso).
  *
+ *  CAMBIOS v5: formatFiat con fiatCurrency.
  *  CAMBIOS v4: preserva amount/fiat en retorno a Send.
  * ============================================================================
  */
@@ -221,7 +224,9 @@ export default function Assets() {
 
               const value = item?.value ?? null;
               const status = item?.status;
-              const price = prices[token.symbol]?.price || 0;
+              // ← CAMBIO M3: lookup por address + `?? null` (no `|| 0`)
+              //   Spoofed/community → undefined → null → usd=null → render `--`
+              const price = prices[token.address.toLowerCase()]?.price ?? null;
               const noContract = status === 'no-contract';
               const isFavorite = favoriteTokens.includes(token.address.toLowerCase());
               const isOfficial =
