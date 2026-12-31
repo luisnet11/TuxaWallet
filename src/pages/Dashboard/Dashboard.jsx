@@ -23,11 +23,21 @@ import ConnectionBanner from '../../components/ConnectionBanner.jsx';
 
 /**
  * ============================================================================
- *  TUXAWALLET — Dashboard (v8 — filtro hidden accounts)
+ *  TUXAWALLET — Dashboard (v9 — M3: total por address)
  * ============================================================================
- *  CAMBIOS v8 (Fase 2 accounts):
- *    - FIX: el account switcher dropdown filtra `!acc.hidden` (cuentas
- *      ocultas por deleteAccount no aparecen en el menú).
+ *  CAMBIOS v9 (M3 — precios por address, Opción A estricta):
+ *    - CRÍTICO: `prices['ETH']?.price` → `prices['native']?.price`.
+ *      Motivo: el shape del map de fetchTokenPrices cambió de symbol-keyed
+ *      a address-keyed. 'native' es la key real para ETH nativo.
+ *    - CRÍTICO: `prices[t.symbol]?.price` → `prices[t.address.toLowerCase()]?.price`.
+ *      Motivo: mismo fix. Evita que el "Saldo Total" se infle con tokens
+ *      spoofed (era el hallazgo más grave de M3: 100k USDC-falso inflaba
+ *      el total a US$ 100,000+).
+ *    - En Dashboard mantenemos `|| 0` (no `?? null`) porque el total usa
+ *      `toUsdNumber(..., price)` que necesita un número. Un token sin
+ *      precio contribuye 0 al total (correcto: no suma basura).
+ *
+ *  CAMBIOS v8: filtro hidden accounts.
  * ============================================================================
  */
 
@@ -97,7 +107,8 @@ export default function Dashboard() {
     let partial = false;
 
     const nativeItem = entry?.native;
-    const nativePrice = prices['ETH']?.price || 0;
+    // ← CAMBIO M3: `prices['ETH']` → `prices['native']` (nueva key del map)
+    const nativePrice = prices['native']?.price || 0;
     if (nativeItem?.value !== null && nativeItem?.value !== undefined) {
       const usd = toUsdNumber(nativeItem.value, 18, nativePrice);
       if (usd !== null) total += usd;
@@ -112,7 +123,9 @@ export default function Dashboard() {
       if (!item || item.value === null) { partial = true; return; }
       if (item.status !== 'ok') partial = true;
 
-      const price = prices[t.symbol]?.price || 0;
+      // ← CAMBIO M3: lookup por address (antes `prices[t.symbol]`).
+      //   Spoofed/community → undefined → `|| 0` → 0 → no suma basura.
+      const price = prices[t.address.toLowerCase()]?.price || 0;
       const usd = toUsdNumber(item.value, t.decimals, price);
       if (usd !== null) total += usd;
     });
