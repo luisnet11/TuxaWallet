@@ -1,17 +1,29 @@
 /**
  * ============================================================================
- *  TUXAWALLET — Adaptador EIP-1193 (window.tuxachain) — v6 (M8: chainId strict)
+ *  TUXAWALLET — Adaptador EIP-1193 (window.tuxachain) — v7 (M8.5: locked → modal)
  * ============================================================================
- *  CAMBIOS v6 (M8 — Permit2 + chainId validation, Opción A estricta):
- *    - CRÍTICO: chainId ahora OBLIGATORIO en `_signTypedData`. Antes:
- *      `if (parsed.chainId !== null && ...)` → bypass si chainId era null
- *      (domain.chainId undefined). Ahora: null/NaN → reject 4901 con mensaje
- *      claro. Motivo: firma chain-agnostic es replayable en otras EVMs.
- *    - NUEVO: pasa `permitSpender` + `permit2` a `readable` para que
- *      ApprovalSignBody los muestre. Antes: solo `permitValue` (Permit clásico).
+ *  CAMBIOS v7 (M8.5 — Inquiry 1: wallet bloqueada notifica DApps):
+ *    - CAMBIO FILOSOFÍA: el lock NO impide que el usuario vea la solicitud.
+ *      El password es el gate real (ApprovalModal pide unlock). Antes:
+ *      _requireSession rechazaba con 4100 cuando locked → DApp nunca notificada.
+ *    - _watchStore: al lockear NO limpia _connected (la conexión TTL 30min
+ *      se preserva). Solo emit accountsChanged([]) + cancel() (C3 intacto).
+ *    - _requireSession RELAJADO: valida vaultBlob + isConnected + address en
+ *      vault. Permite locked. Retorna { store, account } (account del vault).
+ *    - NEW _requireUnlockedSession(origin, accountIndex) ESTRICTO: valida
+ *      isUnlocked + mnemonicSession + account en vault. Post-modal (C3 fix).
+ *    - NEW _resolveVaultAccount(address?): resuelve address → {address, name,
+ *      index} desde vaultBlob.accounts. Soporta address de cualquier cuenta
+ *      visible (no solo activeAccount) → firma con su index.
+ *    - eth_requestAccounts: acepta locked → modal (con password via ApprovalModal).
+ *      Caso "ya conectada pero locked" → modal con flag reconnect (título
+ *      "Desbloquear billetera").
+ *    - Post-modal: deriva privateKey con preSession.account.index (correcto
+ *      aunque activeAccount cambie tras unlock).
+ *    - C3 (auto-lock durante modal) y C4 (structuredClone EIP-712) intactos.
  *
- *  CAMBIOS v5 (Bloque 2 de auditoría Claude): C3 + C4 fixes (intocables)
- *  CAMBIOS v4: EIP-712 + ApprovalModal v2
+ *  CAMBIOS v6 (M8): chainId OBLIGATORIO + permitSpender/permit2 en readable.
+ *  CAMBIOS v5 (Bloque 2): C3 + C4 fixes.
  * ============================================================================
  */
 
@@ -163,6 +175,7 @@ async function checkGasFeasibility(account, valueWei, gasLimitHex, gasPriceHex) 
       isSubsidized: false,
     };
   } catch (err) {
+    // ⚠️ Deuda técnica (fix M6 en Bloque B): hoy retorna ok:true en error.
     return {
       ok: true,
       balanceWei: '0',
@@ -243,13 +256,19 @@ class TuxaProvider {
       }
     });
   }
+
   _watchStore() {
     useWalletStore.subscribe((s, prev) => {
       if (prev.isUnlocked && !s.isUnlocked) {
-        this._connected.clear();
+        // ← CAMBIO M8.5: NO limpiar _connected al lockear.
+        // Motivo: la DApp sigue "conectada" (TTL 30min) — si el user está
+        // locked y la DApp pide sign, debe aparecer modal con password, no
+        // rechazo "Conecta primero...". Estándar MetaMask.
+        // La notificación a la DApp sigue: emit accountsChanged([]) para que
+        // sepa que la cuenta quedó inaccesible. Y cancel() (C3 fix) sigue
+        // activo: si había un modal abierto cuando auto-lock disparó, se
+        // rechaza la solicitud pendiente.
         this._emit('accountsChanged', []);
-        this._notifyConnectedChange();
-        // ← FIX C3: cancelar approval pendiente al bloquear wallet.
         useApprovalStore.getState().cancel();
       } else if (
         s.isUnlocked &&
@@ -277,14 +296,27 @@ class TuxaProvider {
         return String(TUXACHAIN_CHAIN_ID);
 
       case 'eth_accounts':
+        // Estándar MetaMask: [] cuando locked (la DApp debe llamar eth_requestAccounts).
         return store.isUnlocked && store.activeAccount && this.isConnected(origin)
           ? [store.activeAccount.address]
           : [];
 
       case 'eth_requestAccounts': {
-        if (!store.isUnlocked || !store.activeAccount)
-          throw E.UNAUTHORIZED('Billetera bloqueada.');
-        if (!this.isConnected(origin)) {
+        // ← CAMBIO M8.5: acepta locked. Solo vaultBlob es prerequisito.
+        if (!store.vaultBlob) {
+          throw E.UNAUTHORIZED('Billetera no configurada.');
+        }
+
+        const alreadyConnected = this.isConnected(origin);
+        const needsModal = !store.isUnlocked || !alreadyConnected;
+
+        if (needsModal) {
+          // Resolver cuenta target para display (activeAccount si unlocked, sino firstVisible)
+          const targetAccount = this._resolveVaultAccount(undefined);
+          if (!targetAccount) {
+            throw E.UNAUTHORIZED('No hay cuentas visibles en la billetera.');
+          }
+
           const originInfo = parseOrigin(origin);
           const risks = [];
           let dangerous = false;
@@ -292,14 +324,15 @@ class TuxaProvider {
             risks.push(originInfo.warningMessage);
             dangerous = true;
           }
+
           await this._requestApproval({
             kind: 'connect',
             origin,
             originInfo,
             account: {
-              address: store.activeAccount.address,
-              name: store.activeAccount.name || `Cuenta ${store.activeAccount.index}`,
-              index: store.activeAccount.index,
+              address: targetAccount.address,
+              name: targetAccount.name,
+              index: targetAccount.index,
             },
             permissions: {
               can: [
@@ -314,12 +347,27 @@ class TuxaProvider {
             },
             risks,
             dangerous,
+            // ← NEW M8.5: para copy diferencial del modal
+            // (alreadyConnected && locked → "Desbloquear billetera" vs "Conectar")
+            reconnect: alreadyConnected,
           });
+          // ApprovalModal pide password si !isUnlocked → unlockExistingWallet
+          // setea isUnlocked + activeAccount + mnemonicSession en store.
+        }
+
+        // Post-modal (o ya unlocked+connected): verificar estado
+        const storeAfter = useWalletStore.getState();
+        if (!storeAfter.isUnlocked || !storeAfter.activeAccount) {
+          throw E.UNAUTHORIZED('No se pudo desbloquear la billetera.');
+        }
+
+        if (!this._connected.has(origin)) {
           this._connected.set(origin, Date.now());
           this._emit('connect', { chainId: TUXACHAIN_CHAIN_ID_HEX });
           this._notifyConnectedChange();
         }
-        return [store.activeAccount.address];
+
+        return [storeAfter.activeAccount.address];
       }
 
       case 'personal_sign':
@@ -348,25 +396,116 @@ class TuxaProvider {
     }
   }
     /* ------------------------------ internos ------------------------------ */
+
+  /**
+   * ← NEW M8.5: resuelve una address a su cuenta del vault.
+   *
+   * Casos:
+   *   - address = undefined → activeAccount si unlocked; sino firstVisible
+   *   - address con match visible en vault → retorna esa cuenta
+   *   - address hidden o no encontrada → null (caller lanza UNAUTHORIZED)
+   *   - address malformada → null
+   *
+   * Retorna { address, name, index } o null.
+   */
+  _resolveVaultAccount(address) {
+    const store = useWalletStore.getState();
+    const vault = Array.isArray(store.vaultBlob?.accounts)
+      ? store.vaultBlob.accounts
+      : [];
+    if (vault.length === 0) return null;
+
+    const makeAccount = (a) => ({
+      address: a.address,
+      name: a.name || `Cuenta ${a.index}`,
+      index: a.index,
+    });
+
+    if (!address) {
+      if (store.isUnlocked && store.activeAccount) {
+        const found = vault.find(
+          (a) => a.address.toLowerCase() === store.activeAccount.address.toLowerCase()
+        );
+        if (found) return makeAccount(found);
+      }
+      const first = vault.find((a) => !a.hidden) || vault[0];
+      return first ? makeAccount(first) : null;
+    }
+
+    if (!isAddress(address)) return null;
+    const found = vault.find(
+      (a) =>
+        a.address.toLowerCase() === address.toLowerCase() &&
+        !a.hidden
+    );
+    return found ? makeAccount(found) : null;
+  }
+
+  /**
+   * ← CAMBIO M8.5: _requireSession RELAJADO.
+   *
+   * Antes: exigía isUnlocked + mnemonicSession + activeAccount (rechazo 4100
+   * si locked). Ahora: solo valida vaultBlob + isConnected + address en vault.
+   * Permite que el modal se muestre aún locked (el password es el gate real).
+   *
+   * Retorna { store, account: { address, name, index } } (account del vault).
+   */
+  _requireSession(origin, address) {
+    const store = useWalletStore.getState();
+    if (!store.vaultBlob) {
+      throw E.UNAUTHORIZED('Billetera no configurada.');
+    }
+    if (!this.isConnected(origin)) {
+      throw E.UNAUTHORIZED('Conecta primero con eth_requestAccounts.');
+    }
+    const account = this._resolveVaultAccount(address);
+    if (!account) {
+      throw E.UNAUTHORIZED(
+        'La dirección no corresponde a una cuenta visible de la billetera.'
+      );
+    }
+    return { store, account };
+  }
+
+  /**
+   * ← NEW M8.5: _requireUnlockedSession ESTRICTO (post-modal).
+   *
+   * Defensa en profundidad + C3 fix. Si wallet lockeó durante el modal,
+   * _watchStore.cancel() cierra el modal con reject antes de llegar aquí.
+   * Si unlock sucedió en modal (ApprovalModal.handleApprove → unlockExistingWallet),
+   * esta verificación pasa.
+   *
+   * Recibe accountIndex del preSession (para mantener la firma con la address
+   * original aunque activeAccount cambie tras unlock).
+   */
+  _requireUnlockedSession(origin, accountIndex) {
+    const store = useWalletStore.getState();
+    if (!store.isUnlocked || !store.mnemonicSession) {
+      throw E.UNAUTHORIZED('Billetera bloqueada. Desbloquea para firmar.');
+    }
+    if (!this.isConnected(origin)) {
+      throw E.UNAUTHORIZED('Conecta primero con eth_requestAccounts.');
+    }
+    const vault = Array.isArray(store.vaultBlob?.accounts)
+      ? store.vaultBlob.accounts
+      : [];
+    const acc = vault.find((a) => a.index === accountIndex && !a.hidden);
+    if (!acc) {
+      throw E.UNAUTHORIZED('Cuenta no disponible para firmar.');
+    }
+    return {
+      store,
+      account: {
+        address: acc.address,
+        name: acc.name || `Cuenta ${acc.index}`,
+        index: acc.index,
+      },
+    };
+  }
+
   async _requestApproval(payload) {
     const ok = await useApprovalStore.getState().request(payload);
     if (!ok) throw E.REJECTED();
-  }
-
-  _requireSession(origin, address) {
-    const store = useWalletStore.getState();
-    if (!store.isUnlocked || !store.mnemonicSession || !store.activeAccount)
-      throw E.UNAUTHORIZED('Billetera bloqueada.');
-    if (!this.isConnected(origin))
-      throw E.UNAUTHORIZED('Conecta primero con eth_requestAccounts.');
-    if (
-      address !== undefined &&
-      (!isAddress(address) ||
-        address.toLowerCase() !== store.activeAccount.address.toLowerCase())
-    ) {
-      throw E.UNAUTHORIZED('La dirección no corresponde a la cuenta activa.');
-    }
-    return store;
   }
 
   async _personalSign(params, origin) {
@@ -374,7 +513,8 @@ class TuxaProvider {
     if (!isHex(message))
       throw E.INVALID('personal_sign requiere el mensaje en hexadecimal (0x…).');
 
-    this._requireSession(origin, address);
+    // ← CAMBIO M8.5: _requireSession relajado → permite locked
+    const preSession = this._requireSession(origin, address);
 
     let text = null;
     let isBinary = false;
@@ -396,16 +536,12 @@ class TuxaProvider {
       dangerous = true;
     }
 
-    const storeBefore = useWalletStore.getState();
     await this._requestApproval({
       kind: 'sign',
       origin,
       originInfo,
-      account: {
-        address: storeBefore.activeAccount.address,
-        name: storeBefore.activeAccount.name || `Cuenta ${storeBefore.activeAccount.index}`,
-        index: storeBefore.activeAccount.index,
-      },
+      // ← CAMBIO M8.5: account viene del vault (resuelto por address)
+      account: preSession.account,
       messageType: 'personal_sign',
       readable: { message: text, isBinary },
       raw: { message },
@@ -413,12 +549,17 @@ class TuxaProvider {
       dangerous,
     });
 
-    // ← FIX C3: re-verify session AFTER approval.
-    const storeAfter = this._requireSession(origin, address);
+    // ← CAMBIO M8.5: _requireUnlockedSession (estricto, post-modal C3)
+    const postSession = this._requireUnlockedSession(
+      origin,
+      preSession.account.index
+    );
 
+    // ← CAMBIO M8.5: derivar con preSession.account.index (address pedida),
+    // NO con activeAccount.index (que pudo cambiar tras unlock).
     const { privateKey } = deriveAccount(
-      storeAfter.mnemonicSession,
-      storeAfter.activeAccount.index
+      postSession.store.mnemonicSession,
+      preSession.account.index
     );
     return privateKeyToAccount(privateKey).signMessage({
       message: { raw: message },
@@ -428,7 +569,8 @@ class TuxaProvider {
   async _signTypedData(params, origin) {
     const [address, typedDataInput] = Array.isArray(params) ? params : [];
 
-    this._requireSession(origin, address);
+    // ← CAMBIO M8.5: _requireSession relajado → permite locked
+    const preSession = this._requireSession(origin, address);
 
     // ← FIX C4: snapshot profundo ANTES de parsear
     let parsedInput;
@@ -453,10 +595,7 @@ class TuxaProvider {
       throw E.INVALID(parsed.error || 'Typed data inválido');
     }
 
-    // ← FIX M8 CRÍTICO: chainId OBLIGATORIO. Antes: `parsed.chainId !== null &&
-    //   parsed.chainId !== TUXACHAIN_CHAIN_ID` → bypass si chainId era null
-    //   (domain.chainId undefined) → firma chain-agnostic → replayable.
-    //   Ahora: null/NaN → reject. Firma EIP-712 debe estar bound a Tuxachain.
+    // ← FIX M8: chainId OBLIGATORIO (mantenido de v6)
     if (!Number.isFinite(parsed.chainId)) {
       throw rpcError(
         4901,
@@ -478,16 +617,12 @@ class TuxaProvider {
       dangerous = true;
     }
 
-    const storeBefore = useWalletStore.getState();
     await this._requestApproval({
       kind: 'sign',
       origin,
       originInfo,
-      account: {
-        address: storeBefore.activeAccount.address,
-        name: storeBefore.activeAccount.name || `Cuenta ${storeBefore.activeAccount.index}`,
-        index: storeBefore.activeAccount.index,
-      },
+      // ← CAMBIO M8.5: account viene del vault
+      account: preSession.account,
       messageType: 'eth_signTypedData_v4',
       readable: {
         primaryType: parsed.primaryType,
@@ -497,7 +632,6 @@ class TuxaProvider {
         nonce: parsed.nonce,
         deadline: parsed.deadline,
         permitValue: parsed.permitValue,
-        // ← NUEVO M8: spender + Permit2 para display en ApprovalSignBody
         permitSpender: parsed.permitSpender,
         permit2: parsed.permit2,
         isUnlimited: parsed.isUnlimited,
@@ -508,11 +642,15 @@ class TuxaProvider {
       dangerous,
     });
 
-    const storeAfter = this._requireSession(origin, address);
+    // ← CAMBIO M8.5: _requireUnlockedSession (estricto, post-modal C3)
+    const postSession = this._requireUnlockedSession(
+      origin,
+      preSession.account.index
+    );
 
     const { privateKey } = deriveAccount(
-      storeAfter.mnemonicSession,
-      storeAfter.activeAccount.index
+      postSession.store.mnemonicSession,
+      preSession.account.index
     );
     const account = privateKeyToAccount(privateKey);
 
@@ -532,7 +670,8 @@ class TuxaProvider {
     if (!tx || typeof tx !== 'object')
       throw E.INVALID('Falta el objeto de transacción.');
 
-    this._requireSession(origin, tx.from);
+    // ← CAMBIO M8.5: _requireSession relajado → permite locked
+    const preSession = this._requireSession(origin, tx.from);
 
     if (!isAddress(tx.to))
       throw E.INVALID('Destino inválido (no se admite creación de contratos).');
@@ -569,7 +708,7 @@ class TuxaProvider {
       chainId: TUXACHAIN_CHAIN_ID,
     });
 
-    const storeBefore = useWalletStore.getState();
+    const storeBefore = preSession.store;
     let tokenInfo;
     if (
       decoded.method === 'native_transfer' ||
@@ -590,7 +729,7 @@ class TuxaProvider {
     }
 
     const gasCheck = await checkGasFeasibility(
-      storeBefore.activeAccount,
+      preSession.account,
       value,
       tx.gas,
       tx.gasPrice
@@ -615,11 +754,8 @@ class TuxaProvider {
       kind: 'send',
       origin,
       originInfo,
-      account: {
-        address: storeBefore.activeAccount.address,
-        name: storeBefore.activeAccount.name || `Cuenta ${storeBefore.activeAccount.index}`,
-        index: storeBefore.activeAccount.index,
-      },
+      // ← CAMBIO M8.5: account viene del vault
+      account: preSession.account,
       to: prepared.to,
       value: value.toString(),
       valueEth: formatEther(value),
@@ -630,11 +766,15 @@ class TuxaProvider {
       dangerous,
     });
 
-    const storeAfter = this._requireSession(origin, tx.from);
+    // ← CAMBIO M8.5: _requireUnlockedSession (estricto, post-modal C3)
+    const postSession = this._requireUnlockedSession(
+      origin,
+      preSession.account.index
+    );
 
     const { privateKey } = deriveAccount(
-      storeAfter.mnemonicSession,
-      storeAfter.activeAccount.index
+      postSession.store.mnemonicSession,
+      preSession.account.index
     );
     const walletClient = createTuxaWalletClient(
       privateKeyToAccount(privateKey)
